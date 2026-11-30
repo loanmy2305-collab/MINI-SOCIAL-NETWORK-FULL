@@ -12,7 +12,7 @@ const initialForm = {
 
 function ChangePassword() {
   const navigate = useNavigate();
-  const { clearSession } = useAuth();
+  const { clearSession, user } = useAuth();
   const [formData, setFormData] = useState(initialForm);
 
   const [errors, setErrors] = useState({});
@@ -184,7 +184,9 @@ function ChangePassword() {
         <h2>Đổi mật khẩu</h2>
 
         <p className="change-password-subtitle">
-          Cập nhật mật khẩu để bảo vệ tài khoản của bạn.
+          {user?.mustChangePassword
+            ? "Đây là lần đăng nhập đầu tiên sau khi quản trị viên đặt lại mật khẩu. Hãy đổi mật khẩu tạm thời trước khi tiếp tục."
+            : "Cập nhật mật khẩu để bảo vệ tài khoản của bạn."}
         </p>
 
         {submitMessage && (

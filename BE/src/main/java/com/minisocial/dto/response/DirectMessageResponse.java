@@ -17,6 +17,7 @@ public class DirectMessageResponse {
     private String mediaUrl;
     private DirectMessage.MediaType mediaType;
     private DirectMessageReplyResponse replyTo;
+    private MessageStoryPreviewResponse story;
     private Map<com.minisocial.entity.DirectMessageReaction.Type, Long> reactionCounts;
     private com.minisocial.entity.DirectMessageReaction.Type currentUserReaction;
     private LocalDateTime readAt;

@@ -23,6 +23,7 @@ public class UserResponse {
     private String coverUrl;
     private User.Role role;
     private Boolean isEmailVerified;
+    private Boolean mustChangePassword;
     private Boolean isPrivate;
     private LocalDateTime createdAt;
 }

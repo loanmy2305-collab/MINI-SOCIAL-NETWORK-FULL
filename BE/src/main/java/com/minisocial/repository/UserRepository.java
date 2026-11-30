@@ -42,7 +42,8 @@ public interface UserRepository extends JpaRepository<User, Long> {
            "LOWER(u.fullName) LIKE LOWER(CONCAT('%', :keyword, '%')) OR " +
            "LOWER(u.username) LIKE LOWER(CONCAT('%', :keyword, '%'))) " +
            "AND (:role IS NULL OR u.role = :role) " +
-           "AND (:active IS NULL OR u.isActive = :active)")
+           "AND (:active IS NULL OR u.isActive = :active) " +
+           "AND u.email NOT LIKE 'deleted.%@minisocial.local'")
     Page<User> searchForAdmin(@Param("keyword") String keyword,
                               @Param("role") User.Role role,
                               @Param("active") Boolean active,

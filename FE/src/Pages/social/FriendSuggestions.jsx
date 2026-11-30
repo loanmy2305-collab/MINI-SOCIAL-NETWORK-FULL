@@ -243,7 +243,7 @@ function FriendSuggestions() {
                         </Link>
                       </strong>
 
-                      <span>@{user.username}</span>
+                      <span>@{user.username || user.email || "chưa có username"}</span>
 
                       <p>{user.bio}</p>
 

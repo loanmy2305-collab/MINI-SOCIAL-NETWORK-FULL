@@ -5,6 +5,7 @@ import lombok.Builder;
 import lombok.Data;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Data
 @Builder
@@ -18,6 +19,7 @@ public class ReportResponse {
     private UserSummaryResponse commentAuthor;
     private String postContent;
     private String postImageUrl;
+    private List<PostMediaResponse> postMedia;
     private UserSummaryResponse postAuthor;
     private UserSummaryResponse reporter;
     private String reason;

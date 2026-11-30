@@ -1,14 +1,18 @@
 package com.minisocial.service;
 
 import com.minisocial.dto.response.ReportResponse;
+import com.minisocial.dto.response.PostMediaResponse;
 import com.minisocial.entity.AdminAuditLog;
 import com.minisocial.entity.Comment;
+import com.minisocial.entity.Post;
+import com.minisocial.entity.PostMedia;
 import com.minisocial.entity.Report;
 import com.minisocial.entity.User;
 import com.minisocial.exception.AppException;
 import com.minisocial.repository.CommentRepository;
 import com.minisocial.repository.AdminAuditLogRepository;
 import com.minisocial.repository.PostRepository;
+import com.minisocial.repository.PostMediaRepository;
 import com.minisocial.repository.ReportRepository;
 import com.minisocial.repository.UserRepository;
 import com.minisocial.util.SecurityUtils;
@@ -30,6 +34,7 @@ public class ReportService {
 
     private final ReportRepository reportRepository;
     private final PostRepository postRepository;
+    private final PostMediaRepository postMediaRepository;
     private final CommentRepository commentRepository;
     private final AdminAuditLogRepository adminAuditLogRepository;
     private final UserRepository userRepository;
@@ -177,6 +182,7 @@ public class ReportService {
                 .targetId(commentTarget ? report.getComment().getId() : report.getPost().getId())
                 .postContent(report.getPost() == null ? null : report.getPost().getContent())
                 .postImageUrl(report.getPost() == null ? null : report.getPost().getImageUrl())
+                .postMedia(toPostMediaResponses(report.getPost()))
                 .commentContent(commentTarget ? report.getComment().getContent() : null)
                 .commentAuthor(commentTarget ? PostService.mapToUserSummary(targetAuthor) : null)
                 .postAuthor(report.getPost() == null ? null : PostService.mapToUserSummary(targetAuthor))
@@ -191,6 +197,28 @@ public class ReportService {
                 .reviewedAt(report.getReviewedAt())
                 .reviewNote(report.getReviewNote())
                 .build();
+    }
+
+    private List<PostMediaResponse> toPostMediaResponses(Post post) {
+        if (post == null) return List.of();
+
+        List<PostMediaResponse> media = postMediaRepository
+                .findByPostIdOrderByPositionAscIdAsc(post.getId()).stream()
+                .map(item -> PostMediaResponse.builder()
+                        .id(item.getId())
+                        .mediaUrl(item.getMediaUrl())
+                        .mediaType(item.getMediaType())
+                        .position(item.getPosition())
+                        .build())
+                .toList();
+        if (!media.isEmpty() || post.getImageUrl() == null || post.getImageUrl().isBlank()) {
+            return media;
+        }
+        return List.of(PostMediaResponse.builder()
+                .mediaUrl(post.getImageUrl())
+                .mediaType(PostMedia.MediaType.IMAGE)
+                .position(0)
+                .build());
     }
 
     private Report getReport(Long reportId) {

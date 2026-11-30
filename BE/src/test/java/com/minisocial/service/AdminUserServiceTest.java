@@ -11,6 +11,7 @@ import com.minisocial.repository.UserRepository;
 import com.minisocial.util.SecurityUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Page;
 import org.mockito.ArgumentCaptor;
@@ -38,6 +39,8 @@ class AdminUserServiceTest {
     @Mock private RefreshTokenRepository refreshTokenRepository;
     @Mock private NotificationService notificationService;
     @Mock private SecurityUtils securityUtils;
+    @Mock private PasswordEncoder passwordEncoder;
+    @Mock private EmailService emailService;
 
     @InjectMocks private AdminUserService adminUserService;
 

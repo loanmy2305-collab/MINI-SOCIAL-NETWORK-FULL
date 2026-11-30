@@ -23,6 +23,7 @@ function toReportView(item) {
     reporterId: reporter?.id,
     postImage: item?.postImageUrl || "",
     postImages: item?.postImageUrl ? [item.postImageUrl] : [],
+    postMedia: Array.isArray(item?.postMedia) ? item.postMedia : [],
     detail: item?.reviewNote || "",
     processedBy: reviewedBy?.fullName || "",
     processedById: reviewedBy?.id,
@@ -85,6 +86,15 @@ function getImages(images, image) {
   }
 
   return image ? [image] : [];
+}
+
+function getReportMedia(report) {
+  const media = Array.isArray(report?.postMedia)
+    ? report.postMedia.filter((item) => item?.mediaUrl && (item.mediaType === "IMAGE" || item.mediaType === "VIDEO"))
+    : [];
+  if (media.length) return media;
+  return getImages(report?.postImages, report?.postImage)
+    .map((mediaUrl) => ({ mediaUrl, mediaType: "IMAGE" }));
 }
 
 function Reports() {
@@ -400,6 +410,15 @@ if (currentAdmin.role !== "ADMIN") {
           </option>
         </select>
 
+        <button
+          type="button"
+          className="report-reset-button"
+          onClick={refreshReports}
+          disabled={isLoading}
+        >
+          {isLoading ? "Đang tải…" : "Tải lại báo cáo"}
+        </button>
+
         {(search || filter !== "all") && (
           <button
             type="button"
@@ -443,19 +462,9 @@ if (currentAdmin.role !== "ADMIN") {
               report.postId
             );
 
-            const postExists = Boolean(originalPost);
+            const postExists = report.commentId != null || Boolean(originalPost);
 
-            const reportImages = getImages(
-              report.postImages,
-              report.postImage
-            );
-
-            const images = reportImages.length
-              ? reportImages
-              : getImages(
-                  originalPost?.images,
-                  originalPost?.image
-                );
+            const reportMedia = getReportMedia(report);
 
             return (
               <article
@@ -517,13 +526,22 @@ if (currentAdmin.role !== "ADMIN") {
                       "Bài viết không có nội dung văn bản."}
                   </div>
 
-                  {/* HÌNH ẢNH */}
-                  {images.length > 0 && (
+                  {/* MEDIA BÀI VIẾT */}
+                  {reportMedia.length > 0 && (
                     <div className="reported-post-gallery">
-                      {images.map((src, index) => (
+                      {reportMedia.map((media, index) => media.mediaType === "VIDEO" ? (
+                        <video
+                          key={media.id || media.mediaUrl || index}
+                          src={media.mediaUrl}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          className="reported-post-image"
+                        />
+                      ) : (
                         <img
-                          key={`${report.id}-${index}`}
-                          src={src}
+                          key={media.id || media.mediaUrl || index}
+                          src={media.mediaUrl}
                           alt={`Ảnh vi phạm ${index + 1}`}
                           className="reported-post-image"
                         />
@@ -542,7 +560,9 @@ if (currentAdmin.role !== "ADMIN") {
                           : "post-unavailable"
                       }
                     >
-                      {postExists ? "Có dữ liệu snapshot" : "Không có dữ liệu snapshot"}
+                      {report.targetType === "COMMENT"
+                        ? "Có nội dung bình luận"
+                        : postExists ? "Có dữ liệu bài viết" : "Không có dữ liệu bài viết"}
                     </span>
                   </p>
 
@@ -593,9 +613,9 @@ if (currentAdmin.role !== "ADMIN") {
     handleViewReportedPost(report)
   }
 >
-  {postExists
-    ? "Xem bài viết"
-    : "Xem nội dung báo cáo"}
+  {report.targetType === "COMMENT"
+    ? "Xem bình luận"
+    : postExists ? "Xem bài viết" : "Xem nội dung báo cáo"}
 </button>
 
                   {report.status === "pending" && (
@@ -672,7 +692,9 @@ if (currentAdmin.role !== "ADMIN") {
 
             <div className="admin-post-modal-header">
               <h2 id="admin-post-title">
-                Chi tiết bài viết bị báo cáo
+                {viewingReport.targetType === "COMMENT"
+                  ? "Chi tiết bình luận bị báo cáo"
+                  : "Chi tiết bài viết bị báo cáo"}
               </h2>
 
               <button
@@ -687,8 +709,8 @@ if (currentAdmin.role !== "ADMIN") {
             <div className="admin-post-modal-body">
 
               <p>
-                <strong>Mã bài viết:</strong>{" "}
-                {viewingReport.postId}
+                <strong>{viewingReport.targetType === "COMMENT" ? "Mã bình luận:" : "Mã bài viết:"}</strong>{" "}
+                {viewingReport.targetId}
               </p>
 
               <p>
@@ -733,13 +755,18 @@ if (currentAdmin.role !== "ADMIN") {
               </div>
 
               <div className="admin-post-gallery">
-                {getImages(
-                  viewingReport.postImages,
-                  viewingReport.postImage
-                ).map((src, index) => (
+                {getReportMedia(viewingReport).map((media, index) => media.mediaType === "VIDEO" ? (
+                  <video
+                    key={media.id || media.mediaUrl || index}
+                    src={media.mediaUrl}
+                    controls
+                    playsInline
+                    preload="metadata"
+                  />
+                ) : (
                   <img
-                    key={index}
-                    src={src}
+                    key={media.id || media.mediaUrl || index}
+                    src={media.mediaUrl}
                     alt={`Ảnh báo cáo ${index + 1}`}
                   />
                 ))}

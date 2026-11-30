@@ -70,7 +70,9 @@ function Login() {
         password: formData.password,
       });
       const from = location.state?.from;
-      const destination = from?.pathname?.startsWith("/") && !from.pathname.startsWith("//")
+      const destination = session.user.mustChangePassword
+        ? "/change-password"
+        : from?.pathname?.startsWith("/") && !from.pathname.startsWith("//")
         ? `${from.pathname}${from.search || ""}${from.hash || ""}`
         : session.user.role === "ADMIN" ? "/admin/reports" : "/feed";
       navigate(destination, { replace: true });

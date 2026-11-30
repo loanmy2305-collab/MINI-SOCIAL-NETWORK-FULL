@@ -4,8 +4,9 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../context/auth";
 import { getApiErrorMessage } from "../../api/http";
 import { getMyProfile, getPublicProfile, getUserPosts } from "../../api/users";
+import { getFriends, unfriend } from "../../api/friends";
 import { pageContent } from "../../api/apiResponse";
-import { toPostView, toUserView } from "../../api/adapters";
+import { getPostMedia, toPostView, toUserView } from "../../api/adapters";
 
 function formatBirthday(value) {
   if (!value) return "Chưa cập nhật";
@@ -61,21 +62,13 @@ function getPostAuthorProfile(post) {
   };
 }
 
-// LẤY DANH SÁCH HÌNH ẢNH BÀI VIẾT
-function getPostImages(post) {
-  if (Array.isArray(post.images) && post.images.length) {
-    return post.images;
-  }
-
-  return post.image ? [post.image] : [];
-}
-
 function Profile() {
   const [params] = useSearchParams();
   const { user: sessionUser } = useAuth();
   const currentAccount = toUserView(sessionUser);
   const [viewedAccount, setViewedAccount] = useState(null);
   const [posts, setPosts] = useState([]);
+  const [friendIds, setFriendIds] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
 
@@ -105,6 +98,12 @@ function Profile() {
       });
     return () => { active = false; };
   }, [requestedUserId, currentAccount?.id]);
+
+  useEffect(() => {
+    getFriends({ page: 0, size: 100 })
+      .then((page) => setFriendIds(pageContent(page).map((item) => String(item.user?.id || item.id))))
+      .catch(() => setFriendIds([]));
+  }, [requestedUserId]);
 
   // KIỂM TRA CÓ PHẢI TRANG CÁ NHÂN CỦA MÌNH
 const isOwnProfile = !requestedUserId || String(viewedAccount?.id) === String(currentAccount?.id);
@@ -199,20 +198,37 @@ if (loadError) return <div className="profile-page"><div className="profile-card
   )}
 </div>       
    <h2>{user.fullName}</h2>
-          <p className="profile-email">{isOwnProfile ? user.email : "Trang cá nhân"}</p>
+          <p className="profile-email">{isOwnProfile ? user.email : `@${user.username || user.email || "chưa có username"}`}</p>
           <span className="profile-badge">Thành viên</span>
           {/* TƯƠNG TÁC VỚI NGƯỜI DÙNG KHÁC */}
 {!isOwnProfile && (
   <div className="profile-user-actions">
 
+    {friendIds.includes(String(viewedAccount?.id)) ? (
+      <button
+        type="button"
+        className="profile-add-friend-button"
+        onClick={async () => {
+          try {
+            await unfriend(viewedAccount.id);
+            setFriendIds((current) => current.filter((id) => id !== String(viewedAccount.id)));
+          } catch (error) {
+            alert(getApiErrorMessage(error));
+          }
+        }}
+      >
+        Hủy kết bạn
+      </button>
+    ) : (
     <Link
       to={`/search-users?q=${encodeURIComponent(
-        viewedAccount?.username || viewedName
+        viewedAccount?.username || user.email || viewedName
       )}`}
       className="profile-add-friend-button"
     >
       👥 Kết bạn
     </Link>
+    )}
 
     <Link
   to={`/messages?userId=${viewedAccount.id}`}
@@ -331,22 +347,28 @@ if (loadError) return <div className="profile-page"><div className="profile-card
         </div>
 
         {post.content && (
-          <p>{post.content}</p>
+          <p><Link to={`/feed?postId=${post.id}`}>{post.content}</Link></p>
         )}
+        <Link to={`/feed?postId=${post.id}`}>Xem bình luận</Link>
 
         {/* HIỂN THỊ ẢNH BÀI VIẾT */}
-        {(post.images?.length
-          ? post.images
-          : post.image
-            ? [post.image]
-            : []
-        ).map((src, index) => (
-          <img
-            key={index}
-            src={src}
-            alt={`Ảnh bài viết ${index + 1}`}
-          />
-        ))}
+        <div className="profile-post-media">
+          {getPostMedia(post).map((media, index) => media.mediaType === "VIDEO" ? (
+            <video
+              key={media.id || media.mediaUrl || index}
+              src={media.mediaUrl}
+              controls
+              playsInline
+              preload="metadata"
+            />
+          ) : (
+            <img
+              key={media.id || media.mediaUrl || index}
+              src={media.mediaUrl}
+              alt={`Ảnh bài viết ${index + 1}`}
+            />
+          ))}
+        </div>
 
         {/* BÀI VIẾT ĐƯỢC CHIA SẺ */}
 {post.isShared && post.originalPost && (
@@ -429,18 +451,24 @@ if (loadError) return <div className="profile-page"><div className="profile-card
       <p>📍 {post.originalPost.location}</p>
     )}
 
-    {getPostImages(post.originalPost).length > 0 && (
+    {getPostMedia(post.originalPost).length > 0 && (
       <div className="profile-shared-images">
 
-        {getPostImages(post.originalPost).map(
-          (src, index) => (
+        {getPostMedia(post.originalPost).map((media, index) => media.mediaType === "VIDEO" ? (
+          <video
+            key={media.id || media.mediaUrl || index}
+            src={media.mediaUrl}
+            controls
+            playsInline
+            preload="metadata"
+          />
+        ) : (
             <img
-              key={index}
-              src={src}
+              key={media.id || media.mediaUrl || index}
+              src={media.mediaUrl}
               alt={`Ảnh bài viết gốc ${index + 1}`}
             />
-          )
-        )}
+        ))}
 
       </div>
     )}

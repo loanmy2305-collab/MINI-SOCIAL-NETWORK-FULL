@@ -1,6 +1,10 @@
 package com.minisocial.exception;
 
 import com.minisocial.dto.response.ApiResponse;
+import com.minisocial.entity.User;
+import com.minisocial.repository.UserRepository;
+import com.minisocial.security.LoginContext;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -20,8 +24,11 @@ import java.util.HashMap;
 import java.util.Map;
 
 @RestControllerAdvice
+@RequiredArgsConstructor
 @Slf4j
 public class GlobalExceptionHandler {
+
+    private final UserRepository userRepository;
 
     @ExceptionHandler(AppException.class)
     public ResponseEntity<ApiResponse<Void>> handleAppException(AppException ex) {
@@ -62,9 +69,20 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(AuthenticationException.class)
     public ResponseEntity<ApiResponse<Void>> handleAuthenticationException(AuthenticationException ex) {
+        String email = LoginContext.email();
+        if (email != null) {
+            User user = userRepository.findByEmail(email).orElse(null);
+            if (user != null && !Boolean.TRUE.equals(user.getIsActive())) {
+                String reason = user.getSuspensionReason();
+                String message = reason == null || reason.isBlank()
+                        ? "Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên."
+                        : "Tài khoản đã bị khóa. Lý do: " + reason.trim();
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(message));
+            }
+        }
         return ResponseEntity
                 .status(HttpStatus.UNAUTHORIZED)
-                .body(ApiResponse.error("Vui lòng đăng nhập để tiếp tục"));
+                .body(ApiResponse.error("Email hoặc mật khẩu không đúng"));
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)

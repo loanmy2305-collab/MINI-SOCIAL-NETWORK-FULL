@@ -9,6 +9,7 @@ import com.minisocial.entity.*;
 import com.minisocial.exception.AppException;
 import com.minisocial.repository.*;
 import com.minisocial.security.JwtTokenProvider;
+import com.minisocial.security.LoginContext;
 import com.minisocial.security.UserDetailsServiceImpl;
 import com.minisocial.util.TokenHashing;
 import com.minisocial.util.SecurityUtils;
@@ -18,6 +19,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -116,12 +118,28 @@ public class AuthService {
     @Transactional
     public AuthSession login(LoginRequest request) {
         String email = normalizeEmail(request.getEmail());
-        authenticationManager.authenticate(
-                new UsernamePasswordAuthenticationToken(
-                        email,
-                        request.getPassword()
-                )
-        );
+        LoginContext.begin(email);
+        User existing = userRepository.findByEmail(email).orElse(null);
+        if (existing != null && !Boolean.TRUE.equals(existing.getIsActive())) {
+            throw new AppException(HttpStatus.FORBIDDEN, lockedAccountMessage(existing));
+        }
+        try {
+            authenticationManager.authenticate(
+                    new UsernamePasswordAuthenticationToken(
+                            email,
+                            request.getPassword()
+                    )
+            );
+        } catch (AuthenticationException exception) {
+            User locked = existing != null ? existing : userRepository.findByEmail(email).orElse(null);
+            if (locked != null && !Boolean.TRUE.equals(locked.getIsActive())) {
+                throw new AppException(HttpStatus.FORBIDDEN, lockedAccountMessage(locked));
+            }
+            if (locked != null && !Boolean.TRUE.equals(locked.getIsEmailVerified())) {
+                throw new AppException(HttpStatus.FORBIDDEN, "Email chưa được xác minh. Hãy nhập mã xác minh trước khi đăng nhập.");
+            }
+            throw new AppException(HttpStatus.UNAUTHORIZED, "Email hoặc mật khẩu không đúng");
+        }
 
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new AppException(HttpStatus.UNAUTHORIZED, "Email hoặc mật khẩu không đúng"));
@@ -169,7 +187,11 @@ public class AuthService {
         }
 
         User user = storedToken.getUser();
-        if (!Boolean.TRUE.equals(user.getIsActive()) || !Boolean.TRUE.equals(user.getIsEmailVerified())) {
+        if (!Boolean.TRUE.equals(user.getIsActive())) {
+            refreshTokenRepository.revokeActiveSession(storedToken.getSessionId(), LocalDateTime.now());
+            throw new AppException(HttpStatus.FORBIDDEN, lockedAccountMessage(user));
+        }
+        if (!Boolean.TRUE.equals(user.getIsEmailVerified())) {
             refreshTokenRepository.revokeActiveSession(storedToken.getSessionId(), LocalDateTime.now());
             throw new AppException(HttpStatus.UNAUTHORIZED, "Tài khoản không thể tiếp tục đăng nhập");
         }
@@ -413,6 +435,14 @@ public class AuthService {
         return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
+    private static String lockedAccountMessage(User user) {
+        String reason = user.getSuspensionReason();
+        if (reason == null || reason.isBlank()) {
+            return "Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.";
+        }
+        return "Tài khoản đã bị khóa. Lý do: " + reason.trim();
+    }
+
     public static UserResponse mapToUserResponse(User user) {
         return UserResponse.builder()
                 .id(user.getId())
@@ -428,6 +458,7 @@ public class AuthService {
                 .coverUrl(user.getCoverUrl())
                 .role(user.getRole())
                 .isEmailVerified(user.getIsEmailVerified())
+                .mustChangePassword(Boolean.TRUE.equals(user.getMustChangePassword()))
                 .isPrivate(user.getIsPrivate())
                 .createdAt(user.getCreatedAt())
                 .build();

@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { pageContent } from "../api/apiResponse";
 import { getApiErrorMessage } from "../api/http";
-import { toFriendView, toPostView, toStoryView, toMessageView, toUserView } from "../api/adapters";
+import { getPostMedia, toFriendView, toPostView, toStoryView, toMessageView, toUserView } from "../api/adapters";
 import { useAuth } from "../context/auth";
 import ReactionPicker, { ReactionChips } from "../Components/ReactionPicker";
+import StoryInteractions from "../Components/StoryInteractions";
 import { getFriends, getFriendSuggestions, getSentFriendRequests, getReceivedFriendRequests, sendFriendRequest as sendFriendRequestApi, cancelFriendRequest as cancelFriendRequestApi } from "../api/friends";
 import { searchUsers } from "../api/users";
 import { getFeed } from "../api/posts";
@@ -131,6 +132,8 @@ const isStorySeen = (story) => {
 
   return viewedBy.includes(String(currentUserId));
 };
+  const [storyParams] = useSearchParams();
+  const openedStoryQuery = useRef(null);
   const [stories, setStories] = useState([]);
   const [active, setActive] = useState(null);
 
@@ -177,6 +180,18 @@ const isStorySeen = (story) => {
   }, [refreshStories]);
 
   useEffect(() => {
+    const storyId = storyParams.get("storyId");
+    if (!storyId || openedStoryQuery.current === storyId || stories.length === 0) return;
+    openedStoryQuery.current = storyId;
+    const story = stories.find((item) => String(item.id) === storyId);
+    if (!story) {
+      setStoryError("Tin này đã hết hạn hoặc không còn xem được.");
+      return;
+    }
+    handleViewStory(story);
+  }, [storyParams, stories]);
+
+  useEffect(() => {
     if (!showStoryReactions) return undefined;
     const close = (event) => {
       if (event.target.closest(".message-react-wrap")) return;
@@ -202,8 +217,9 @@ const isStorySeen = (story) => {
       return;
     }
 
-    if (file.size > 5 * 1024 * 1024) {
-      alert("Tệp không được vượt quá 5MB!");
+    const storyLimit = file.type.startsWith("video/") ? 100 * 1024 * 1024 : 10 * 1024 * 1024;
+    if (file.size > storyLimit) {
+      alert(file.type.startsWith("video/") ? "Video không được vượt quá 100MB!" : "Ảnh không được vượt quá 10MB!");
       return;
     }
 
@@ -711,6 +727,14 @@ const myStories = stories.filter(
                   {active.text}
                 </div>
               )}
+              <StoryInteractions
+                story={active}
+                onStoryChange={(raw) => {
+                  const next = toStoryView(raw, currentUserId);
+                  setActive(next);
+                  setStories((items) => items.map((item) => String(item.id) === String(next.id) ? next : item));
+                }}
+              />
             </div>
 
             <div className="story-view-user">
@@ -742,35 +766,6 @@ const myStories = stories.filter(
                 🗑 Xóa tin
               </button>
             )}
-
-            <div className="story-react-row">
-              <ReactionChips entity={active} />
-              <div className="message-react-wrap">
-                <button
-                  type="button"
-                  className="message-react-heart"
-                  aria-label="Cảm xúc"
-                  aria-expanded={showStoryReactions}
-                  onClick={() => setShowStoryReactions((open) => !open)}
-                >
-                  {reactionOf(active.currentUserReaction)?.emoji || "♡"}
-                </button>
-                {showStoryReactions && (
-                  <ReactionPicker
-                    mode="inline"
-                    current={active.currentUserReaction || ""}
-                    onSelect={(type) => handleReactStory(active, type)}
-                  />
-                )}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setActive(null)}
-            >
-              Đóng tin
-            </button>
           </div>
         </div>
       )}
@@ -920,18 +915,6 @@ const getProfileLink = (name, authorId) => {
 const getUsername = (person) => {
   return person.username || "";
 };
-
-  // LẤY DANH SÁCH ẢNH
-  const getImages = (post) => {
-    if (
-      Array.isArray(post.images) &&
-      post.images.length > 0
-    ) {
-      return post.images;
-    }
-
-    return post.image ? [post.image] : [];
-  };
 
   const filteredPeople = (query.trim() ? searchPeople : suggestedPeople)
     .filter((person) => String(person.id) !== String(currentUserId))
@@ -1216,7 +1199,7 @@ const handleCancelRequest = async (person) => {
                 const original =
                   post.originalPost || post;
 
-                const images = getImages(original);
+                const mediaItems = getPostMedia(original);
 
                 return (
                   <article
@@ -1310,17 +1293,26 @@ const handleCancelRequest = async (person) => {
   </div>
 )}
 
-                      {images.length > 0 && (
+                      {mediaItems.length > 0 && (
                         <div className="explore-post-image">
-                          <img
-                            src={images[0]}
-                            alt="Ảnh bài viết"
-                            loading="lazy"
-                          />
+                          {mediaItems[0].mediaType === "VIDEO" ? (
+                            <video
+                              src={mediaItems[0].mediaUrl}
+                              muted
+                              playsInline
+                              preload="metadata"
+                            />
+                          ) : (
+                            <img
+                              src={mediaItems[0].mediaUrl}
+                              alt="Ảnh bài viết"
+                              loading="lazy"
+                            />
+                          )}
 
-                          {images.length > 1 && (
+                          {mediaItems.length > 1 && (
                             <span>
-                              +{images.length - 1} ảnh
+                              +{mediaItems.length - 1} nội dung media
                             </span>
                           )}
                         </div>
@@ -1382,6 +1374,7 @@ export function Messages() {
   const [groupName, setGroupName] = useState("");
   const [groupMembers, setGroupMembers] = useState([]);
   const [reactionMenuId, setReactionMenuId] = useState(null);
+  const [previewMedia, setPreviewMedia] = useState(null);
   const [searchText, setSearchText] = useState("");
   const [isLoadingImages, setIsLoadingImages] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -1562,8 +1555,8 @@ export function Messages() {
     event.target.value = "";
     if (!file || isLoadingImages) return;
     const mediaType = file.type.startsWith("video/") ? "VIDEO" : file.type.startsWith("image/") ? "IMAGE" : "";
-    const maxSize = mediaType === "VIDEO" ? 50 * 1024 * 1024 : 10 * 1024 * 1024;
-    if (!mediaType || file.size > maxSize) { alert("Chọn một ảnh tối đa 10MB hoặc video tối đa 50MB."); return; }
+    const maxSize = mediaType === "VIDEO" ? 100 * 1024 * 1024 : 10 * 1024 * 1024;
+    if (!mediaType || file.size > maxSize) { alert("Chọn một ảnh tối đa 10MB hoặc video tối đa 100MB."); return; }
     setIsLoadingImages(true);
     try {
       const data = await new Promise((resolve, reject) => {
@@ -1717,6 +1710,16 @@ export function Messages() {
             </form>
           )}
 
+          {previewMedia && (
+            <div className="community-modal" onClick={() => setPreviewMedia(null)}>
+              <div className="story-view" onClick={(event) => event.stopPropagation()}>
+                <button type="button" className="modal-close" onClick={() => setPreviewMedia(null)}>✕</button>
+                {previewMedia.type === "video"
+                  ? <video src={previewMedia.src} controls autoPlay style={{ maxWidth: "min(90vw, 900px)", maxHeight: "80vh" }} />
+                  : <img src={previewMedia.src} alt="Ảnh đã gửi" style={{ maxWidth: "min(90vw, 900px)", maxHeight: "80vh", objectFit: "contain" }} />}
+              </div>
+            </div>
+          )}
           {showNewGroup && (
             <form
               className="message-new-chat-form"
@@ -1878,7 +1881,7 @@ export function Messages() {
                       {/* AVATAR */}
                      <div className="message-sender-avatar">
   <ProfileAvatar
-    profile={mine ? profile : (toUserView(message.sender) || selectedPerson)}
+    profile={mine ? profile : (message.senderProfile || toUserView(message.sender) || selectedPerson)}
   />
 </div>
 
@@ -1896,6 +1899,20 @@ export function Messages() {
                           </i>
                         ) : (
                           <>
+                            {message.story && (
+                              <Link className="message-story-card" to={`/stories?storyId=${message.story.id}`}>
+                                {message.story.mediaUrl && message.story.mediaType !== "VIDEO" && (
+                                  <img src={message.story.mediaUrl} alt="" />
+                                )}
+                                {message.story.mediaType === "VIDEO" && (
+                                  <video src={message.story.mediaUrl} muted />
+                                )}
+                                <span>
+                                  <strong>Tin của {message.story.authorName || "bạn"}</strong>
+                                  <small>{message.story.content || "Bấm để xem tin"}</small>
+                                </span>
+                              </Link>
+                            )}
                             {message.text && (
                               <div className="message-text">
                                 {message.text}
@@ -1911,6 +1928,7 @@ export function Messages() {
                                       className="message-image"
                                       src={src}
                                       alt={`Ảnh đính kèm ${index + 1}`}
+                                      onClick={() => setPreviewMedia({ type: "image", src })}
                                       onLoad={() => {
                                         const list =
                                           messageListRef.current;
@@ -1926,7 +1944,7 @@ export function Messages() {
                               </div>
                             )}
                             {message.video && (
-                              <video className="message-image" src={message.video} controls />
+                              <video className="message-image" src={message.video} onClick={() => setPreviewMedia({ type: "video", src: message.video })} />
                             )}
                           </>
                         )}

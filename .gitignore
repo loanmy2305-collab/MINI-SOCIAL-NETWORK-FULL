@@ -1,4 +1,28 @@
+# Backend
 BE/target/
+
+# Frontend
 FE/node_modules/
+FE/dist/
+
+# Environment
 **/.env
+**/.env.local
+**/.env.*.local
+**/.env.production
+**/.env.development
+
+# Uploads
 **/uploads/
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# Logs
+*.log
+
+# Operating system
+.DS_Store
+Thumbs.db

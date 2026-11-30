@@ -2,19 +2,10 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../../context/auth";
-import { toPostView, toUserView } from "../../api/adapters";
+import { getPostMedia, toPostView, toUserView } from "../../api/adapters";
 import { getSavedPosts, toggleSave } from "../../api/posts";
 import { pageContent } from "../../api/apiResponse";
 import { getApiErrorMessage } from "../../api/http";
-
-// LẤY DANH SÁCH HÌNH ẢNH
-function getPostImages(post) {
-  if (Array.isArray(post.images) && post.images.length > 0) {
-    return post.images;
-  }
-
-  return post.image ? [post.image] : [];
-}
 
 function formatPostTime(value) {
   if (!value) return "Không rõ thời gian";
@@ -446,22 +437,29 @@ const handleUnsave = async (id) => {
                             <p>{original.content}</p>
                           )}
 
-                          {getPostImages(original).length > 0 && (
+                          {getPostMedia(original).length > 0 && (
                             <div className="saved-image-grid">
-                              {getPostImages(original).map(
-                                (src, index) => (
+                              {getPostMedia(original).map((media, index) => media.mediaType === "VIDEO" ? (
+                                  <video
+                                    key={media.id || media.mediaUrl || index}
+                                    src={media.mediaUrl}
+                                    className="saved-post-image"
+                                    controls
+                                    playsInline
+                                    preload="metadata"
+                                  />
+                                ) : (
                                   <Link
-                                    key={index}
+                                    key={media.id || media.mediaUrl || index}
                                     to={`/feed?postId=${post.id}`}
                                   >
                                     <img
-                                      src={src}
+                                      src={media.mediaUrl}
                                       alt={`Ảnh chia sẻ ${index + 1}`}
                                       className="saved-post-image"
                                     />
                                   </Link>
-                                )
-                              )}
+                                ))}
                             </div>
                           )}
                         </div>
@@ -469,22 +467,29 @@ const handleUnsave = async (id) => {
 
                       {/* ẢNH BÀI VIẾT THƯỜNG */}
                       {!post.isShared &&
-                        getPostImages(post).length > 0 && (
+                        getPostMedia(post).length > 0 && (
                           <div className="saved-image-grid">
-                            {getPostImages(post).map(
-                              (src, index) => (
+                            {getPostMedia(post).map((media, index) => media.mediaType === "VIDEO" ? (
+                                <video
+                                  key={media.id || media.mediaUrl || index}
+                                  src={media.mediaUrl}
+                                  className="saved-post-image"
+                                  controls
+                                  playsInline
+                                  preload="metadata"
+                                />
+                              ) : (
                                 <Link
-                                  key={index}
+                                  key={media.id || media.mediaUrl || index}
                                   to={`/feed?postId=${post.id}`}
                                 >
                                   <img
-                                    src={src}
+                                    src={media.mediaUrl}
                                     alt={`Ảnh bài viết ${index + 1}`}
                                     className="saved-post-image"
                                   />
                                 </Link>
-                              )
-                            )}
+                              ))}
                           </div>
                         )}
 

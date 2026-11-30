@@ -317,7 +317,7 @@ const canInteractWithUser = (user) => {
     {user.name}
   </Link>
 </strong>
-                      <span>@{user.username}</span>
+                      <span>@{user.username || user.email || "chưa có username"}</span>
                       <p>{user.bio}</p>
                       <small>
                         👥 {user.mutualFriends} bạn chung

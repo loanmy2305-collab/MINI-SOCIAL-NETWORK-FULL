@@ -22,6 +22,9 @@ function RequireAuth({ children, adminOnly = false, userOnly = false }) {
   if (!isAuthenticated) {
     return <Navigate to="/login" replace state={{ from: location }} />;
   }
+  if (user?.mustChangePassword && location.pathname !== "/change-password") {
+    return <Navigate to="/change-password" replace />;
+  }
   if (adminOnly && role !== "ADMIN") {
     return <Navigate to={getHomePath(role)} replace />;
   }
@@ -36,7 +39,9 @@ export function PublicOnly() {
   const { isAuthenticated, isInitializing, user } = useAuth();
 
   if (isInitializing) return <AuthLoading />;
-  if (isAuthenticated) return <Navigate to={getHomePath(user?.role)} replace />;
+  if (isAuthenticated) {
+    return <Navigate to={user?.mustChangePassword ? "/change-password" : getHomePath(user?.role)} replace />;
+  }
   return <Outlet />;
 }
 

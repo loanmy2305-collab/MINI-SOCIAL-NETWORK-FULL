@@ -411,7 +411,7 @@ function FriendRequests() {
                       </strong>
 
                       <span>
-                        @{request.username || "unknown"}
+                        @{request.username || request.email || "chưa có username"}
                       </span>
 
                       <small>

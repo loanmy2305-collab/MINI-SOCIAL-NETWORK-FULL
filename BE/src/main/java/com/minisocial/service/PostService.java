@@ -20,6 +20,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.text.Normalizer;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.EnumMap;
 import java.util.List;
@@ -220,6 +222,65 @@ public class PostService {
         if (changed) post.setIsEdited(true);
         postRepository.save(post);
         return mapToPostResponse(post, currentUser.getId());
+    }
+
+    @Transactional
+    public PostResponse updatePostWithMedia(Long postId,
+                                            String content,
+                                            Post.Visibility visibility,
+                                            String feeling,
+                                            List<Long> removeMediaIds,
+                                            List<UploadedPostMedia> addedMedia) {
+        User currentUser = securityUtils.getCurrentUser();
+        Post post = postRepository.findByIdAndIsDeletedFalse(postId)
+                .orElseThrow(() -> new AppException(HttpStatus.NOT_FOUND, "Bài viết không tồn tại"));
+        ensureVisibleTo(post, currentUser.getId());
+        if (!post.getAuthor().getId().equals(currentUser.getId())) {
+            throw new AppException(HttpStatus.FORBIDDEN, "Bạn không có quyền chỉnh sửa bài viết này");
+        }
+
+        List<PostMedia> existing = postMediaRepository.findByPostIdOrderByPositionAscIdAsc(postId);
+        Set<Long> removed = removeMediaIds == null ? Set.of() : new HashSet<>(removeMediaIds);
+        List<UploadedPostMedia> kept = new ArrayList<>();
+        for (PostMedia item : existing) {
+            if (!removed.contains(item.getId())) {
+                kept.add(new UploadedPostMedia(item.getMediaUrl(), item.getMediaType()));
+            }
+        }
+        List<UploadedPostMedia> additions = addedMedia == null ? List.of() : addedMedia;
+        List<UploadedPostMedia> nextMedia = new ArrayList<>(kept);
+        nextMedia.addAll(additions);
+        long videoCount = nextMedia.stream().filter(item -> item.mediaType() == PostMedia.MediaType.VIDEO).count();
+        if (nextMedia.size() > 4 || videoCount > 1) {
+            throw new AppException(HttpStatus.BAD_REQUEST, "Mỗi bài viết tối đa 4 tệp và 1 video");
+        }
+        String updatedContent = content == null ? post.getContent() : (content.isBlank() ? null : content.trim());
+        if ((updatedContent == null || updatedContent.isBlank()) && nextMedia.isEmpty() && !Boolean.TRUE.equals(post.getIsShared())) {
+            throw new AppException(HttpStatus.BAD_REQUEST, "Bài viết phải còn nội dung hoặc media");
+        }
+
+        post.setContent(updatedContent);
+        if (visibility != null) {
+            post.setVisibility(visibility);
+        }
+        if (feeling != null) {
+            post.setFeeling(normalizeFeeling(feeling));
+        }
+        syncHashtags(post, post.getContent());
+        syncMentions(post, post.getContent());
+        post.setImageUrl(nextMedia.stream()
+                .filter(item -> item.mediaType() == PostMedia.MediaType.IMAGE)
+                .map(UploadedPostMedia::mediaUrl)
+                .findFirst()
+                .orElse(null));
+        post.setIsEdited(true);
+        postRepository.save(post);
+        postMediaRepository.deleteByPostId(postId);
+        postMediaRepository.flush();
+        Post reloaded = postRepository.findByIdAndIsDeletedFalse(postId)
+                .orElseThrow(() -> new AppException(HttpStatus.NOT_FOUND, "Bài viết không tồn tại"));
+        persistMedia(reloaded, nextMedia);
+        return mapToPostResponse(reloaded, currentUser.getId());
     }
 
     @Transactional

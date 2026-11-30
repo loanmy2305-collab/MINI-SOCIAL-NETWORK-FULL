@@ -14,10 +14,31 @@ export function toUserView(user) {
   };
 }
 
+export function getPostMedia(post) {
+  const media = Array.isArray(post?.media)
+    ? post.media.filter((item) => item?.mediaUrl && (item.mediaType === "IMAGE" || item.mediaType === "VIDEO"))
+    : [];
+  if (media.length) {
+    return [...media].sort((left, right) => Number(left.position || 0) - Number(right.position || 0));
+  }
+
+  const images = Array.isArray(post?.images)
+    ? post.images.filter(Boolean)
+    : [post?.image || post?.imageUrl].filter(Boolean);
+  const videos = Array.isArray(post?.videos)
+    ? post.videos.filter(Boolean)
+    : [post?.video].filter(Boolean);
+
+  return [
+    ...images.map((mediaUrl) => ({ mediaUrl, mediaType: "IMAGE" })),
+    ...videos.map((mediaUrl) => ({ mediaUrl, mediaType: "VIDEO" })),
+  ];
+}
+
 export function toPostView(post, currentUserId) {
   if (!post) return null;
   const author = toUserView(post.author);
-  const media = Array.isArray(post.media) ? post.media : [];
+  const media = getPostMedia(post);
   const images = media
     .filter((item) => item.mediaType === "IMAGE")
     .map((item) => item.mediaUrl)
@@ -142,6 +163,8 @@ export function toMessageView(message, currentUserId, otherUserId) {
     senderId: sender?.id,
     receiverId: String(sender?.id) === String(currentUserId) ? otherUserId : currentUserId,
     text: message?.content || "",
+    story: message?.story || null,
+    senderProfile: sender,
     image: message?.mediaType === "IMAGE" ? message.mediaUrl : "",
     video: message?.mediaType === "VIDEO" ? message.mediaUrl : "",
     createdAt: message?.createdAt,

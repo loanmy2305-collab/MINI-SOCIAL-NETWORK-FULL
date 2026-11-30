@@ -29,9 +29,9 @@ public class UserDetailsServiceImpl implements UserDetailsService {
                 .password(user.getPasswordHash())
                 .authorities(List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole().name())))
                 .accountExpired(false)
-                .accountLocked(!user.getIsActive())
+                .accountLocked(false)
                 .credentialsExpired(false)
-                .disabled(!user.getIsActive() || !user.getIsEmailVerified())
+                .disabled(false)
                 .build();
     }
 }

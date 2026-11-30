@@ -73,6 +73,13 @@ public class PostController {
                 postService.updatePost(postId, request.getContent(), request.getVisibility(), request.getFeeling()));
     }
 
+    @PostMapping(value = "/{postId}/media", consumes = "multipart/form-data")
+    public ApiResponse<PostResponse> updatePostMedia(@PathVariable Long postId,
+                                                     @Valid @ModelAttribute com.minisocial.dto.request.UpdatePostMediaRequest request)
+            throws java.io.IOException {
+        return ApiResponse.success("Cập nhật bài viết thành công", postMediaService.updatePost(postId, request));
+    }
+
     @DeleteMapping("/{postId}")
     public ResponseEntity<Void> deletePost(@PathVariable Long postId) {
         postService.deletePost(postId);

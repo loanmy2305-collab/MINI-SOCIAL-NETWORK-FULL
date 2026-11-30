@@ -44,6 +44,10 @@ public class DirectMessage {
     @JoinColumn(name = "reply_to_message_id")
     private DirectMessage replyToMessage;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "story_id")
+    private Story story;
+
     @CreatedDate
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

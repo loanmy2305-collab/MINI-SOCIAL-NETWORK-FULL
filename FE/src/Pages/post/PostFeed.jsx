@@ -1,14 +1,15 @@
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { getApiErrorMessage } from "../../api/http";
 import { pageContent } from "../../api/apiResponse";
-import { toCommentView, toFriendView, toPostView, toStoryView, toUserView } from "../../api/adapters";
+import { getPostMedia, toCommentView, toFriendView, toPostView, toStoryView, toUserView } from "../../api/adapters";
 import * as postApi from "../../api/posts";
 import * as storyApi from "../../api/stories";
 import * as friendApi from "../../api/friends";
 import { useAuth } from "../../context/auth";
 import ReactionPicker, { ReactionChips } from "../../Components/ReactionPicker";
+import StoryInteractions from "../../Components/StoryInteractions";
 import { formatReactionStat } from "../../utils/reactions";
 
 function hiddenStorageKey(userId) {
@@ -33,6 +34,19 @@ function isOwnedBy(item, account) {
   }
 
   return item.author === account.fullName;
+}
+
+async function loadCommentThread(postId) {
+  const page = await postApi.getComments(postId, { page: 0, size: 50 });
+  const roots = pageContent(page).map(toCommentView).filter(Boolean);
+  return Promise.all(roots.map(async (comment) => {
+    if (!Number(comment.replyCount)) return { ...comment, replies: [] };
+    const replyPage = await postApi.getCommentReplies(postId, comment.id, { page: 0, size: 50 });
+    return {
+      ...comment,
+      replies: pageContent(replyPage).map(toCommentView).filter(Boolean),
+    };
+  }));
 }
 
 function formatPostTime(value) {
@@ -104,6 +118,13 @@ const canInteractWithUser = (user) => {
 
 // LẤY HỒ SƠ CỦA TÁC GIẢ
 const getAuthorProfile = (name, authorId) => {
+  if (name && typeof name === "object") {
+    return {
+      ...name,
+      fullName: name.fullName || name.name || "Người dùng",
+      avatar: name.avatar || name.avatarUrl || "",
+    };
+  }
   if (String(authorId) === String(CURRENT_USER_ID)) {
     return profile;
   }
@@ -353,9 +374,13 @@ const feelings = [
   "😇 Biết ơn",
   "😋 Đói bụng",
 ];
-  const [imagePreviews, setImagePreviews] = useState([]);
+  const [mediaPreviews, setMediaPreviews] = useState([]);
   const [postFiles, setPostFiles] = useState([]);
+  const mediaPreviewsRef = useRef([]);
   const [editingImages, setEditingImages] = useState([]);
+  const [editingNewFiles, setEditingNewFiles] = useState([]);
+  const [replyToComment, setReplyToComment] = useState(null);
+  const [replyText, setReplyText] = useState("");
   const [isComposerOpen, setIsComposerOpen] = useState(false);
   const [selectedPost, setSelectedPost] = useState(null);
   // CHIA SẺ BÀI VIẾT
@@ -395,6 +420,26 @@ useEffect(() => {
 const [reportingPost, setReportingPost] = useState(null);
 const [reportReason, setReportReason] = useState("");
 const [reportDetail, setReportDetail] = useState("");
+const [reportSubmitting, setReportSubmitting] = useState(false);
+
+const handleReportPost = (post) => {
+  if (!post || isOwnPost(post)) return;
+  setReportingPost(post);
+  setReportReason("");
+  setReportDetail("");
+};
+
+const handleCancelReport = () => {
+  if (reportSubmitting) return;
+  setReportingPost(null);
+  setReportReason("");
+  setReportDetail("");
+};
+
+useEffect(() => () => {
+  mediaPreviewsRef.current.forEach((preview) => URL.revokeObjectURL(preview.url));
+}, []);
+
 // ĐỒNG BỘ POPUP BÁO CÁO
 useEffect(() => {
   if (!reportingPost) return;
@@ -503,14 +548,17 @@ useEffect(() => {
     return;
   }
 
-  if (
-    JSON.stringify(latest) !==
-    JSON.stringify(selectedPost)
-  ) {
-    setSelectedPost(latest);
+  const merged = {
+    ...latest,
+    comments: selectedPost.comments?.length ? selectedPost.comments : (latest.comments || []),
+    commentCount: Math.max(Number(latest.commentCount || 0), Number(selectedPost.commentCount || 0)),
+  };
+  if (JSON.stringify(merged) !== JSON.stringify(selectedPost)) {
+    setSelectedPost(merged);
   }
 });
 
+const openedPostQuery = useRef(null);
 // MỞ BÀI VIẾT TỪ ĐƯỜNG DẪN
 useEffect(() => {
   const targetId = searchParams.get("postId");
@@ -519,7 +567,17 @@ useEffect(() => {
   const target = posts.find(
     (post) => String(post.id) === targetId
   );
-  if (target) setSelectedPost(resolveFeedPost(target, posts));
+  if (!target || openedPostQuery.current === targetId) return;
+  openedPostQuery.current = targetId;
+  const resolved = resolveFeedPost(target, posts);
+  setSelectedPost(resolved);
+  loadCommentThread(resolved.id)
+    .then((comments) => {
+      setSelectedPost((current) => current && String(current.id) === String(resolved.id)
+        ? { ...current, comments }
+        : current);
+    })
+    .catch(() => {});
 }, [searchParams, CURRENT_USER_ID, posts]);
 
   // ĐỒNG BỘ BÀI VIẾT GIỮA CÁC TÀI KHOẢN
@@ -530,49 +588,57 @@ useEffect(() => {
   return () => window.removeEventListener("focus", onFocus);
 }, [refreshFeed]);
 
-  // Read preview data for files, but send the original files as multipart.
-  const readImageFiles = (files, callback, current = []) => {
-    const selected = Array.from(files || []).filter((file) => file.type.startsWith("image/"));
-    if (selected.length !== Array.from(files || []).length) {
-      alert("Chỉ được chọn file hình ảnh!");
-    }
-    if (selected.some((file) => file.size > 10 * 1024 * 1024)) {
-      alert("Mỗi ảnh không được vượt quá 10MB!");
-      return;
-    }
-    if (current.length + selected.length > 4) {
-      alert("Backend hiện hỗ trợ tối đa 4 tệp media cho mỗi bài viết.");
-      return;
-    }
-    Promise.all(selected.map((file) => new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    }))).then((images) => callback([...current, ...images.filter(Boolean)]))
-      .catch(() => alert("Không thể đọc ảnh. Vui lòng thử lại!"));
+  const mediaTooLarge = (file) => {
+    const video = file.type.startsWith("video/");
+    const limit = video ? 100 * 1024 * 1024 : 10 * 1024 * 1024;
+    return file.size > limit;
   };
-
   const handleImageChange = (e) => {
     const selected = Array.from(e.target.files || []);
-    if (postFiles.length + selected.length > 4) {
-      alert("Backend hiện hỗ trợ tối đa 4 tệp media cho mỗi bài viết.");
+    const supported = selected.filter((file) => file.type.startsWith("image/") || file.type.startsWith("video/"));
+    if (supported.length !== selected.length) {
+      alert("Chỉ chọn ảnh hoặc video MP4, MOV, WebM.");
+    }
+    if (postFiles.length + supported.length > 4) {
+      alert("Mỗi bài viết tối đa 4 tệp media.");
       e.target.value = "";
       return;
     }
-    if (selected.some((file) => file.size > 10 * 1024 * 1024)) {
-      alert("Mỗi ảnh không được vượt quá 10MB.");
+    if (supported.filter((file) => file.type.startsWith("video/")).length + postFiles.filter((file) => file.type.startsWith("video/")).length > 1) {
+      alert("Mỗi bài viết chỉ được một video.");
       e.target.value = "";
       return;
     }
-    setPostFiles((current) => [...current, ...selected]);
-    readImageFiles(selected, setImagePreviews, imagePreviews);
+    if (supported.some(mediaTooLarge)) {
+      alert("Ảnh tối đa 10MB, video tối đa 100MB.");
+      e.target.value = "";
+      return;
+    }
+    const previews = supported.map((file) => ({
+      url: URL.createObjectURL(file),
+      mediaType: file.type.startsWith("video/") ? "VIDEO" : "IMAGE",
+    }));
+    const nextPreviews = [...mediaPreviewsRef.current, ...previews];
+    mediaPreviewsRef.current = nextPreviews;
+    setMediaPreviews(nextPreviews);
+    setPostFiles((current) => [...current, ...supported]);
     e.target.value = "";
   };
 
   const handleRemoveImage = (index) => {
-    setImagePreviews((prev) => prev.filter((_, i) => i !== index));
-    setPostFiles((prev) => prev.filter((_, i) => i !== index));
+    const removed = mediaPreviewsRef.current[index];
+    if (removed) URL.revokeObjectURL(removed.url);
+    const nextPreviews = mediaPreviewsRef.current.filter((_, i) => i !== index);
+    mediaPreviewsRef.current = nextPreviews;
+    setMediaPreviews(nextPreviews);
+    setPostFiles((current) => current.filter((_, i) => i !== index));
+  };
+
+  const clearPostMedia = () => {
+    mediaPreviewsRef.current.forEach((preview) => URL.revokeObjectURL(preview.url));
+    mediaPreviewsRef.current = [];
+    setMediaPreviews([]);
+    setPostFiles([]);
   };
 
   // ĐĂNG BÀI VIẾT
@@ -605,8 +671,7 @@ useEffect(() => {
 
 setPrivacy("public");
 setContent("");
-    setImagePreviews([]);
-    setPostFiles([]);
+    clearPostMedia();
     setFeeling("");
     setLocation("");
     setShowFeelingPicker(false);
@@ -627,9 +692,10 @@ const handleEdit = (post) => {
   setEditingContent(post.content || "");
   setEditingPrivacy(post.privacy || "public");
 
-  setEditingImages(
-    post.images || (post.image ? [post.image] : [])
-  );
+  setEditingImages(Array.isArray(post.media) && post.media.length
+    ? post.media.map((item) => ({ id: item.id, url: item.mediaUrl, type: item.mediaType }))
+    : (post.images || (post.image ? [post.image] : [])).map((url) => ({ id: null, url, type: "IMAGE" })));
+  setEditingNewFiles([]);
 };
 
   // LƯU CHỈNH SỬA BÀI VIẾT
@@ -655,11 +721,26 @@ const handleUpdatePost = async (id) => {
   }
 
   try {
-    await postApi.updatePost(id, {
-      content: editingContent.trim(),
-      visibility: ({ public: "PUBLIC", friends: "FRIENDS", private: "PRIVATE" })[editingPrivacy],
-      feeling: currentPost.feeling || null,
-    });
+    const visibility = ({ public: "PUBLIC", friends: "FRIENDS", private: "PRIVATE" })[editingPrivacy];
+    const originalIds = (currentPost.media || []).map((item) => item.id).filter(Boolean);
+    const keptIds = editingImages.map((item) => item.id).filter(Boolean);
+    const removeMediaIds = originalIds.filter((mediaId) => !keptIds.includes(mediaId));
+    if (removeMediaIds.length || editingNewFiles.length) {
+      await postApi.updatePostMedia({
+        postId: id,
+        content: editingContent.trim(),
+        visibility,
+        feeling: currentPost.feeling || "",
+        removeMediaIds,
+        files: editingNewFiles,
+      });
+    } else {
+      await postApi.updatePost(id, {
+        content: editingContent.trim(),
+        visibility,
+        feeling: currentPost.feeling || null,
+      });
+    }
     await refreshFeed();
   } catch (error) {
     alert(getApiErrorMessage(error));
@@ -922,7 +1003,7 @@ const handleConfirmShare = async () => {
 
 // Báo cáo trùng lặp được kiểm tra và xử lý ở backend.
 const handleConfirmReport = async () => {
-  if (!reportingPost) return;
+  if (!reportingPost || reportSubmitting) return;
   if (!reportReasons.includes(reportReason)) {
     alert("Vui lòng chọn lý do báo cáo!");
     return;
@@ -936,12 +1017,17 @@ const handleConfirmReport = async () => {
     alert("Mô tả không được vượt quá 500 ký tự!");
     return;
   }
+  setReportSubmitting(true);
   try {
     await postApi.reportPost(reportingPost.id, detail ? `${reportReason}: ${detail}` : reportReason);
-    handleCancelReport();
+    setReportingPost(null);
+    setReportReason("");
+    setReportDetail("");
     alert("Báo cáo của bạn đã được ghi nhận.");
   } catch (error) {
     alert(getApiErrorMessage(error));
+  } finally {
+    setReportSubmitting(false);
   }
 };
 
@@ -1026,9 +1112,8 @@ const handleHideSuggestion = (user) => {
   }
 
   setSelectedPost(resolved);
-  postApi.getComments(resolved.id, { page: 0, size: 20 })
-    .then((page) => {
-      const comments = pageContent(page).map(toCommentView).filter(Boolean);
+  loadCommentThread(resolved.id)
+    .then((comments) => {
       setPosts((current) => current.map((item) => String(item.id) === String(resolved.id) ? { ...item, comments } : item));
       setSelectedPost((current) => current && String(current.id) === String(resolved.id) ? { ...current, comments } : current);
     })
@@ -1049,8 +1134,6 @@ const handleHideSuggestion = (user) => {
 
   navigate(`/profile?userId=${authorId}`);
 };
-  const getPostImages = (post) => post.images?.length ? post.images : (post.image ? [post.image] : []);
-
   return (
     <div className="feed-content-layout">
       {/* CỘT GIỮA */}
@@ -1090,7 +1173,7 @@ const handleHideSuggestion = (user) => {
       <input
         id="post-image-input"
         type="file"
-        accept="image/*"
+        accept="image/*,video/*"
         multiple
         onChange={(e) => {
           handleImageChange(e);
@@ -1176,12 +1259,12 @@ const handleHideSuggestion = (user) => {
   {content.length}/3000
 </div>
 
-        {imagePreviews.length > 0 && (
+        {mediaPreviews.length > 0 && (
           <div className="image-preview-grid">
-            {imagePreviews.map((src, index) => (
+            {mediaPreviews.map((preview, index) => (
               <div
                 className="image-preview-container"
-                key={`${index}-${src.slice(0, 20)}`}
+                key={`${index}-${preview.url}`}
               >
                 <button
                   type="button"
@@ -1191,11 +1274,11 @@ const handleHideSuggestion = (user) => {
                   ✕
                 </button>
 
-                <img
-                  src={src}
-                  alt={`Ảnh xem trước ${index + 1}`}
-                  className="image-preview"
-                />
+                {preview.mediaType === "VIDEO" ? (
+                  <video src={preview.url} controls playsInline className="image-preview" />
+                ) : (
+                  <img src={preview.url} alt={`Ảnh xem trước ${index + 1}`} className="image-preview" />
+                )}
               </div>
             ))}
           </div>
@@ -1339,7 +1422,7 @@ const handleHideSuggestion = (user) => {
             📷 Thêm ảnh/video
             <input
               type="file"
-              accept="image/*"
+              accept="image/*,video/*"
               multiple
               onChange={handleImageChange}
               hidden
@@ -1481,6 +1564,14 @@ const handleHideSuggestion = (user) => {
             "linear-gradient(145deg,#2563eb,#8b5cf6)",
         }}
       >
+        <button
+          type="button"
+          className="feed-story-close"
+          aria-label="Đóng tin"
+          onClick={handleCloseStory}
+        >
+          ✕
+        </button>
 
         {/* THANH TIẾN TRÌNH */}
         <div className="feed-story-progress">
@@ -1555,6 +1646,13 @@ const handleHideSuggestion = (user) => {
             {activeStory.text}
           </div>
         )}
+        <StoryInteractions
+          story={activeStory}
+          onStoryChange={(raw) => {
+            const next = toStoryView(raw, CURRENT_USER_ID);
+            setStories((items) => items.map((item) => String(item.id) === String(next.id) ? next : item));
+          }}
+        />
       </div>
 
       {/* NÚT XEM TIN TIẾP THEO */}
@@ -1703,8 +1801,34 @@ const handleHideSuggestion = (user) => {
 <div className="post-character-count">
   {editingContent.length}/3000
 </div>
-                        <small>Thay đổi ảnh/video trong bài viết đang được hỗ trợ ở phiên bản BE kế tiếp.</small>
-                        <div className="image-preview-grid">{editingImages.map((src, index) => <div className="image-preview-container" key={index}><button type="button" className="remove-image-button" onClick={() => setEditingImages((prev) => prev.filter((_, i) => i !== index))}>✕</button><img src={src} alt={`Ảnh ${index + 1}`} className="image-preview" /></div>)}</div>
+                        <label className="post-image-button">
+                          📷 Thêm ảnh/video
+                          <input
+                            type="file"
+                            accept="image/*,video/*"
+                            multiple
+                            hidden
+                            onChange={(event) => {
+                              const selected = Array.from(event.target.files || []);
+                              const videos = selected.filter((file) => file.type.startsWith("video/")).length
+                                + editingImages.filter((item) => item.type === "VIDEO").length
+                                + editingNewFiles.filter((file) => file.type.startsWith("video/")).length;
+                              if (editingImages.length + editingNewFiles.length + selected.length > 4 || videos > 1) {
+                                alert("Tối đa 4 tệp và 1 video.");
+                                event.target.value = "";
+                                return;
+                              }
+                              if (selected.some((file) => file.size > (file.type.startsWith("video/") ? 100 : 10) * 1024 * 1024)) {
+                                alert("Ảnh tối đa 10MB, video tối đa 100MB.");
+                                event.target.value = "";
+                                return;
+                              }
+                              setEditingNewFiles((current) => [...current, ...selected]);
+                              event.target.value = "";
+                            }}
+                          />
+                        </label>
+                        <div className="image-preview-grid">{editingImages.map((item, index) => <div className="image-preview-container" key={item.id || item.url || index}><button type="button" className="remove-image-button" onClick={() => setEditingImages((prev) => prev.filter((_, i) => i !== index))}>✕</button>{item.type === "VIDEO" ? <video src={item.url} className="image-preview" /> : <img src={item.url} alt={`Ảnh ${index + 1}`} className="image-preview" />}</div>)}{editingNewFiles.map((file, index) => <div className="image-preview-container" key={`${file.name}-${index}`}><button type="button" className="remove-image-button" onClick={() => setEditingNewFiles((prev) => prev.filter((_, i) => i !== index))}>✕</button><span>{file.name}</span></div>)}</div>
                         <div className="edit-post-actions">
                           <button
                             type="button"
@@ -1750,12 +1874,21 @@ const handleHideSuggestion = (user) => {
                             )}
 
                             
-{getPostImages(originalPost).length > 0 && (
+{getPostMedia(originalPost).length > 0 && (
   <div className="shared-image-grid">
-    {getPostImages(originalPost).map((src, index) => (
+    {getPostMedia(originalPost).map((media, index) => media.mediaType === "VIDEO" ? (
+      <video
+        key={media.id || media.mediaUrl || index}
+        src={media.mediaUrl}
+        className="shared-post-image post-media-video"
+        controls
+        playsInline
+        preload="metadata"
+      />
+    ) : (
       <img
-        key={index}
-        src={src}
+        key={media.id || media.mediaUrl || index}
+        src={media.mediaUrl}
         alt={`Ảnh được chia sẻ ${index + 1}`}
         className="shared-post-image"
         onClick={() => openPostDetail(post)}
@@ -1767,7 +1900,28 @@ const handleHideSuggestion = (user) => {
                           </div>
                         )}
 
-                        {!post.isShared && getPostImages(post).map((src, index) => <img key={index} src={src} alt={`Ảnh bài viết ${index + 1}`} className="facebook-post-image post-image-clickable" onClick={() => openPostDetail(post)} />)}
+                        {!post.isShared && getPostMedia(post).length > 0 && (
+                          <div className="post-media-grid">
+                            {getPostMedia(post).map((media, index) => media.mediaType === "VIDEO" ? (
+                              <video
+                                key={media.id || media.mediaUrl || index}
+                                src={media.mediaUrl}
+                                className="facebook-post-image post-media-video"
+                                controls
+                                playsInline
+                                preload="metadata"
+                              />
+                            ) : (
+                              <img
+                                key={media.id || media.mediaUrl || index}
+                                src={media.mediaUrl}
+                                alt={`Ảnh bài viết ${index + 1}`}
+                                className="facebook-post-image post-image-clickable"
+                                onClick={() => openPostDetail(post)}
+                              />
+                            ))}
+                          </div>
+                        )}
                       </>
                     )}
                   </div>
@@ -1920,30 +2074,48 @@ const handleHideSuggestion = (user) => {
     <p>{selectedPost.originalPost.content}</p>
 
     <div className="shared-image-grid">
-      {getPostImages(selectedPost.originalPost).map(
-        (src, index) => (
-          <img
-            key={index}
-            src={src}
-            alt={`Ảnh bài viết gốc ${index + 1}`}
-            className="shared-post-image"
-          />
-        )
-      )}
+      {getPostMedia(selectedPost.originalPost).map((media, index) => media.mediaType === "VIDEO" ? (
+        <video
+          key={media.id || media.mediaUrl || index}
+          src={media.mediaUrl}
+          className="shared-post-image post-media-video"
+          controls
+          playsInline
+          preload="metadata"
+        />
+      ) : (
+        <img
+          key={media.id || media.mediaUrl || index}
+          src={media.mediaUrl}
+          alt={`Ảnh bài viết gốc ${index + 1}`}
+          className="shared-post-image"
+        />
+      ))}
     </div>
   </div>
 )}
 
 
-      {/* HÌNH ẢNH BÀI VIẾT */}
-      {getPostImages(selectedPost).map((src, index) => (
-        <img
-          key={index}
-          src={src}
-          alt={`Ảnh bài viết ${index + 1}`}
-          className="post-detail-image"
-        />
-      ))}
+      {/* MEDIA BÀI VIẾT */}
+      <div className="post-detail-media">
+        {getPostMedia(selectedPost).map((media, index) => media.mediaType === "VIDEO" ? (
+          <video
+            key={media.id || media.mediaUrl || index}
+            src={media.mediaUrl}
+            className="post-detail-image post-media-video"
+            controls
+            playsInline
+            preload="metadata"
+          />
+        ) : (
+          <img
+            key={media.id || media.mediaUrl || index}
+            src={media.mediaUrl}
+            alt={`Ảnh bài viết ${index + 1}`}
+            className="post-detail-image"
+          />
+        ))}
+      </div>
 
       {/* DANH SÁCH BÌNH LUẬN */}
       <div className="post-detail-comments">
@@ -1957,7 +2129,7 @@ const handleHideSuggestion = (user) => {
           </div>
         )}
 
-        {(selectedPost.comments || []).map((comment) => (
+        {(selectedPost.comments || []).filter((comment) => !comment.parentCommentId).map((comment) => (
           <div
             className="detail-comment-row"
             key={comment.id}
@@ -1968,7 +2140,7 @@ const handleHideSuggestion = (user) => {
               className="comment-avatar profile-link-button"
               onClick={() => goToProfile(comment.author, comment.authorId)}
             >
-             {renderAvatar(comment.author)}
+             {renderAvatar(comment.authorProfile || comment.author, comment.authorId)}
             </button>
 
             <div className="detail-comment-body">
@@ -2036,9 +2208,19 @@ const handleHideSuggestion = (user) => {
               </div>
 
               {/* CHỈ SỬA VÀ XÓA BÌNH LUẬN CỦA MÌNH */}
+              <div className="detail-comment-actions">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReplyToComment(comment);
+                    setReplyText("");
+                  }}
+                >
+                  Trả lời
+                </button>
               {isOwnComment(comment) &&
                 editingCommentId !== comment.id && (
-                  <div className="detail-comment-actions">
+                  <>
                     <button
                       type="button"
                       onClick={() => handleEditComment(comment)}
@@ -2056,6 +2238,54 @@ const handleHideSuggestion = (user) => {
                       }
                     >
                       Xóa
+                    </button>
+                  </>
+                )}
+                </div>
+                {(comment.replies || []).map((reply) => (
+                  <div className="comment-reply" key={reply.id}>
+                    <button type="button" className="comment-avatar profile-link-button" onClick={() => goToProfile(reply.author, reply.authorId)}>
+                      {renderAvatar(reply.authorProfile || reply.author, reply.authorId)}
+                    </button>
+                    <div>
+                      <strong className="clickable-author" onClick={() => goToProfile(reply.author, reply.authorId)}>
+                        {displayName(reply.author)}
+                      </strong>
+                      <p>{reply.content}</p>
+                    </div>
+                  </div>
+                ))}
+                {replyToComment?.id === comment.id && (
+                  <div className="comment-reply-input">
+                    <input
+                      type="text"
+                      value={replyText}
+                      placeholder={`Trả lời ${comment.author || ""}`}
+                      onChange={(event) => setReplyText(event.target.value)}
+                    />
+                    <button
+                      type="button"
+                      disabled={!replyText.trim()}
+                      onClick={async () => {
+                        try {
+                          const created = toCommentView(await postApi.addComment(selectedPost.id, replyText.trim(), comment.id));
+                          const withReply = (post) => !post ? post : {
+                            ...post,
+                            commentCount: Number(post.commentCount || 0) + 1,
+                            comments: (post.comments || []).filter((item) => !item.parentCommentId).map((item) => String(item.id) === String(comment.id)
+                              ? { ...item, replyCount: Number(item.replyCount || 0) + 1, replies: [...(item.replies || []), created] }
+                              : item),
+                          };
+                          setPosts((current) => current.map((item) => String(item.id) === String(selectedPost.id) ? withReply(item) : item));
+                          setSelectedPost(withReply);
+                          setReplyToComment(null);
+                          setReplyText("");
+                        } catch (error) {
+                          alert(getApiErrorMessage(error));
+                        }
+                      }}
+                    >
+                      Gửi
                     </button>
                   </div>
                 )}
@@ -2199,16 +2429,21 @@ const handleHideSuggestion = (user) => {
           ).content}
         </p>
 
-        {getPostImages(
-          sharingPost.originalPost || sharingPost
-        ).length > 0 && (
+        {getPostMedia(sharingPost.originalPost || sharingPost).length > 0 && (
           <div className="shared-image-grid">
-            {getPostImages(
-              sharingPost.originalPost || sharingPost
-            ).map((src, index) => (
+            {getPostMedia(sharingPost.originalPost || sharingPost).map((media, index) => media.mediaType === "VIDEO" ? (
+              <video
+                key={media.id || media.mediaUrl || index}
+                src={media.mediaUrl}
+                className="shared-post-image post-media-video"
+                controls
+                playsInline
+                preload="metadata"
+              />
+            ) : (
               <img
-                key={index}
-                src={src}
+                key={media.id || media.mediaUrl || index}
+                src={media.mediaUrl}
                 alt={`Ảnh bài viết ${index + 1}`}
                 className="shared-post-image"
               />
@@ -2251,6 +2486,7 @@ const handleHideSuggestion = (user) => {
           type="button"
           aria-label="Đóng"
           onClick={handleCancelReport}
+          disabled={reportSubmitting}
         >
           ✕
         </button>
@@ -2328,6 +2564,7 @@ const handleHideSuggestion = (user) => {
           type="button"
           className="report-cancel-button"
           onClick={handleCancelReport}
+          disabled={reportSubmitting}
         >
           Hủy
         </button>
@@ -2336,6 +2573,7 @@ const handleHideSuggestion = (user) => {
           type="button"
           className="report-submit-button"
           disabled={
+            reportSubmitting ||
             !reportReason ||
             (
               reportReason === "Lý do khác" &&
@@ -2344,7 +2582,7 @@ const handleHideSuggestion = (user) => {
           }
           onClick={handleConfirmReport}
         >
-          Gửi báo cáo
+          {reportSubmitting ? "Đang gửi…" : "Gửi báo cáo"}
         </button>
       </div>
     </section>

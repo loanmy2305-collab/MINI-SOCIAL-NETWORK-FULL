@@ -19,7 +19,7 @@ import java.util.Map;
 public class FileStorageService {
 
     private static final long MAX_IMAGE_SIZE_BYTES = 10L * 1024 * 1024;
-    private static final long MAX_VIDEO_SIZE_BYTES = 25L * 1024 * 1024;
+    private static final long MAX_VIDEO_SIZE_BYTES = 100L * 1024 * 1024;
 
     private final Cloudinary cloudinary;
 
@@ -49,7 +49,7 @@ public class FileStorageService {
     }
 
     public String uploadVideoFile(MultipartFile file, String folder) throws IOException {
-        byte[] fileBytes = readFileWithinLimit(file, MAX_VIDEO_SIZE_BYTES, "25MB");
+        byte[] fileBytes = readFileWithinLimit(file, MAX_VIDEO_SIZE_BYTES, "100MB");
         if (!hasSupportedVideoSignature(fileBytes)) {
             throw new AppException(HttpStatus.BAD_REQUEST,
                     "Chỉ chấp nhận video MP4, MOV hoặc WebM hợp lệ");
@@ -69,7 +69,7 @@ public class FileStorageService {
     }
 
     public PostMedia.MediaType validatePostMediaFile(MultipartFile file) throws IOException {
-        byte[] fileBytes = readFileWithinLimit(file, MAX_VIDEO_SIZE_BYTES, "25MB");
+        byte[] fileBytes = readFileWithinLimit(file, MAX_VIDEO_SIZE_BYTES, "100MB");
         if (hasSupportedImageSignature(fileBytes)) {
             if (fileBytes.length > MAX_IMAGE_SIZE_BYTES) {
                 throw new AppException(HttpStatus.PAYLOAD_TOO_LARGE, "Ảnh không được vượt quá 10MB");

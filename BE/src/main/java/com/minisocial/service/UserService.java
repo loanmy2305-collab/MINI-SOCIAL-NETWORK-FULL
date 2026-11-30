@@ -131,6 +131,7 @@ public class UserService {
         }
 
         user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
+        user.setMustChangePassword(false);
         userRepository.save(user);
         passwordResetTokenRepository.deleteByUserId(user.getId());
         refreshTokenRepository.revokeActiveSessionsByUserId(user.getId(), java.time.LocalDateTime.now());

@@ -2,6 +2,7 @@ package com.minisocial.service;
 
 import com.minisocial.dto.request.AdminUserActionRequest;
 import com.minisocial.dto.response.AdminAuditLogResponse;
+import com.minisocial.dto.response.AdminPasswordResetResponse;
 import com.minisocial.dto.response.AdminUserResponse;
 import com.minisocial.dto.response.UserSummaryResponse;
 import com.minisocial.entity.AdminAuditLog;
@@ -16,9 +17,11 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.security.SecureRandom;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -28,11 +31,16 @@ import java.util.Locale;
 @RequiredArgsConstructor
 public class AdminUserService {
 
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    private static final String TEMP_PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+
     private final UserRepository userRepository;
     private final AdminAuditLogRepository adminAuditLogRepository;
     private final RefreshTokenRepository refreshTokenRepository;
     private final NotificationService notificationService;
     private final SecurityUtils securityUtils;
+    private final PasswordEncoder passwordEncoder;
+    private final EmailService emailService;
 
     @Transactional(readOnly = true)
     public Page<AdminUserResponse> getUsers(String query, User.Role role, Boolean active, Pageable pageable) {
@@ -44,12 +52,12 @@ public class AdminUserService {
     public AdminUserResponse suspend(Long targetId, AdminUserActionRequest request) {
         User actor = securityUtils.getCurrentUser();
         User target = findManageableUser(actor, targetId);
-        if (Boolean.TRUE.equals(target.getIsActive())) {
-            target.setIsActive(false);
-            userRepository.save(target);
-            refreshTokenRepository.revokeActiveSessionsByUserId(targetId, java.time.LocalDateTime.now());
-            record(actor, target, "SUSPENDED", normalizeReason(request));
-        }
+        String reason = normalizeReason(request);
+        target.setIsActive(false);
+        target.setSuspensionReason(reason);
+        userRepository.save(target);
+        refreshTokenRepository.revokeActiveSessionsByUserId(targetId, java.time.LocalDateTime.now());
+        record(actor, target, "SUSPENDED", reason);
         return mapUser(target);
     }
 
@@ -59,6 +67,7 @@ public class AdminUserService {
         User target = findManageableUser(actor, targetId);
         if (!Boolean.TRUE.equals(target.getIsActive())) {
             target.setIsActive(true);
+            target.setSuspensionReason(null);
             userRepository.save(target);
             record(actor, target, "ACTIVATED", normalizeReason(request));
         }
@@ -76,6 +85,50 @@ public class AdminUserService {
         notificationService.createNotification(target, actor, Notification.Type.ADMIN_WARNING, null,
                 "Cảnh báo từ quản trị viên: " + reason);
         return mapAudit(record(actor, target, "WARNED", reason));
+    }
+
+    private String temporaryPassword() {
+        StringBuilder password = new StringBuilder("Ms");
+        for (int index = 0; index < 8; index++) {
+            password.append(TEMP_PASSWORD_ALPHABET.charAt(SECURE_RANDOM.nextInt(TEMP_PASSWORD_ALPHABET.length())));
+        }
+        return password.append("9").toString();
+    }
+
+    @Transactional
+    public AdminPasswordResetResponse resetPassword(Long targetId, AdminUserActionRequest request) {
+        User actor = securityUtils.getCurrentUser();
+        User target = findManageableUser(actor, targetId);
+        String temporaryPassword = temporaryPassword();
+        String reason = normalizeReason(request);
+        target.setPasswordHash(passwordEncoder.encode(temporaryPassword));
+        target.setMustChangePassword(true);
+        userRepository.save(target);
+        refreshTokenRepository.revokeActiveSessionsByUserId(targetId, LocalDateTime.now());
+        record(actor, target, "PASSWORD_RESET", reason);
+        boolean emailSent = emailService.trySendTemporaryPassword(
+                target.getEmail(), target.getFullName(), temporaryPassword);
+        return AdminPasswordResetResponse.builder()
+                .userId(target.getId())
+                .email(target.getEmail())
+                .temporaryPassword(temporaryPassword)
+                .emailSent(emailSent)
+                .build();
+    }
+
+    @Transactional
+    public void deleteUser(Long targetId, AdminUserActionRequest request) {
+        User actor = securityUtils.getCurrentUser();
+        User target = findManageableUser(actor, targetId);
+        String reason = normalizeReason(request);
+        target.setIsActive(false);
+        target.setEmail("deleted." + target.getId() + "." + System.currentTimeMillis() + "@minisocial.local");
+        target.setUsername("deleted" + target.getId() + "x" + (System.nanoTime() % 100000));
+        target.setSuspensionReason(reason);
+        target.setPasswordHash(passwordEncoder.encode(java.util.UUID.randomUUID().toString()));
+        userRepository.save(target);
+        refreshTokenRepository.revokeActiveSessionsByUserId(targetId, LocalDateTime.now());
+        record(actor, target, "DELETED", reason);
     }
 
     @Transactional(readOnly = true)

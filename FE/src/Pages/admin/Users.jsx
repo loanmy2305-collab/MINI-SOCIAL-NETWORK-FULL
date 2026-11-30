@@ -8,6 +8,8 @@ import {
   activateUser,
   getAdminAuditLogs,
   getAdminUsers,
+  deleteAdminUser,
+  resetUserPassword,
   suspendUser,
   warnUser,
 } from "../../api/admin";
@@ -16,6 +18,8 @@ const ACTIONS = {
   SUSPENDED: "Khóa tài khoản",
   ACTIVATED: "Mở khóa",
   WARNED: "Cảnh báo",
+  DELETED: "Xóa tài khoản",
+  PASSWORD_RESET: "Đặt lại mật khẩu",
 };
 
 function Users() {
@@ -75,8 +79,20 @@ function Users() {
     try {
       if (action === "suspend") await suspendUser(target.id, trimmed);
       else if (action === "activate") await activateUser(target.id, trimmed);
-      else await warnUser(target.id, trimmed);
-      await refresh();
+      else if (action === "delete") {
+        await deleteAdminUser(target.id, trimmed);
+        alert("Đã xóa tài khoản. Người này không đăng nhập được nữa.");
+      } else if (action === "reset") {
+        const result = await resetUserPassword(target.id, trimmed);
+        alert(result?.emailSent
+          ? `Đã gửi mật khẩu tạm tới ${result.email}.\nMật khẩu: ${result.temporaryPassword}\nNgười dùng phải đổi mật khẩu ngay lần đăng nhập sau.`
+          : `Máy chưa gửi được email.\nMật khẩu tạm của ${result?.email || target.email}: ${result?.temporaryPassword}\nĐưa mật khẩu này cho người dùng. Họ phải đổi mật khẩu ngay lần đăng nhập sau.`);
+      } else await warnUser(target.id, trimmed);
+      try {
+        await refresh();
+      } catch (reloadError) {
+        alert(getApiErrorMessage(reloadError, "Đã xử lý, nhưng chưa tải lại được danh sách."));
+      }
     } catch (actionError) {
       alert(getApiErrorMessage(actionError));
     }
@@ -107,7 +123,7 @@ function Users() {
             <NavLink to="/admin/reports">Báo cáo</NavLink>
             <NavLink to="/admin/users">Người dùng</NavLink>
           </nav>
-          <p>Khóa, mở khóa và gửi cảnh báo cho tài khoản người dùng.</p>
+          <p>Khóa, mở khóa, đặt lại mật khẩu, xóa và gửi cảnh báo cho tài khoản người dùng.</p>
         </div>
         <div className="admin-header-right">
           <div className="admin-account-info">
@@ -174,7 +190,7 @@ function Users() {
             {users.map((account) => (
               <tr key={account.id}>
                 <td>{account.fullName}</td>
-                <td>@{account.username}</td>
+                <td>@{account.username || account.email}</td>
                 <td>{account.email}</td>
                 <td>{account.role}</td>
                 <td>
@@ -191,6 +207,8 @@ function Users() {
                         <button type="button" onClick={() => setPending({ user: account, action: "activate" })}>Mở khóa</button>
                       )}
                       <button type="button" onClick={() => setPending({ user: account, action: "warn" })}>Cảnh báo</button>
+                      <button type="button" onClick={() => setPending({ user: account, action: "reset" })}>Gửi mật khẩu mới</button>
+                      <button type="button" onClick={() => setPending({ user: account, action: "delete" })}>Xóa</button>
                     </div>
                   ) : (
                     <span>Không quản lý</span>
@@ -213,6 +231,8 @@ function Users() {
             <option value="SUSPENDED">Khóa</option>
             <option value="ACTIVATED">Mở khóa</option>
             <option value="WARNED">Cảnh báo</option>
+            <option value="DELETED">Xóa</option>
+            <option value="PASSWORD_RESET">Đặt lại mật khẩu</option>
           </select>
         </div>
         <ul>
@@ -233,8 +253,11 @@ function Users() {
       {pending && (
         <form className="admin-reason-dialog" onSubmit={submitAction}>
           <h2>
-            {pending.action === "suspend" ? "Khóa" : pending.action === "activate" ? "Mở khóa" : "Cảnh báo"} {pending.user.fullName}
+            {pending.action === "suspend" ? "Khóa" : pending.action === "activate" ? "Mở khóa" : pending.action === "delete" ? "Xóa" : pending.action === "reset" ? "Gửi mật khẩu tạm thời qua email" : "Cảnh báo"} {pending.user.fullName}
           </h2>
+          {pending.action === "reset" && (
+            <p>Người dùng sẽ nhận mật khẩu tạm thời qua email và phải đổi mật khẩu ngay lần đăng nhập sau.</p>
+          )}
           <textarea
             value={reason}
             maxLength={450}

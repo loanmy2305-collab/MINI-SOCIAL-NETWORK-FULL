@@ -7,12 +7,14 @@ import com.minisocial.dto.response.DirectMessageResponse;
 import com.minisocial.dto.response.DirectMessageReplyResponse;
 import com.minisocial.dto.response.DirectMessageTypingResponse;
 import com.minisocial.dto.response.DirectMessageSummaryResponse;
+import com.minisocial.dto.response.MessageStoryPreviewResponse;
 import com.minisocial.dto.response.UserSummaryResponse;
 import com.minisocial.entity.Conversation;
 import com.minisocial.entity.Friendship;
 import com.minisocial.entity.ConversationParticipant;
 import com.minisocial.entity.DirectMessage;
 import com.minisocial.entity.DirectMessageReaction;
+import com.minisocial.entity.Story;
 import com.minisocial.entity.Notification;
 import com.minisocial.entity.User;
 import com.minisocial.exception.AppException;
@@ -27,6 +29,7 @@ import com.minisocial.repository.RefreshTokenRepository;
 import com.minisocial.security.StompUserPrincipal;
 import com.minisocial.util.SecurityUtils;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -50,6 +53,7 @@ import java.util.concurrent.ConcurrentMap;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class DirectMessageService {
 
     private static final int MAX_TRACKED_TYPING_STATES = 10_000;
@@ -129,6 +133,63 @@ public class DirectMessageService {
                 .findByConversationIdAndUserId(conversation.getId(), currentUser.getId()).orElseThrow();
         return toConversationResponse(conversation, currentUser.getId(), null, 0,
                 currentParticipant.getContactNickname(), List.of());
+    }
+
+    @Transactional
+    public void sendStoryReply(Long recipientId, String content, Story story) {
+        sendTextToUser(recipientId, content, story);
+    }
+
+    public void sendTextToUser(Long recipientId, String content) {
+        sendTextToUser(recipientId, content, null);
+    }
+
+    private void sendTextToUser(Long recipientId, String content, Story story) {
+        User sender = securityUtils.getCurrentUser();
+        if (recipientId == null || sender.getId().equals(recipientId)) {
+            throw new AppException(HttpStatus.BAD_REQUEST, "Không thể nhắn cho chính mình");
+        }
+        if (!StringUtils.hasText(content) || content.trim().length() > 5000) {
+            throw new AppException(HttpStatus.BAD_REQUEST, "Nội dung tin nhắn không hợp lệ");
+        }
+        User recipient = findAvailableUser(recipientId);
+        ensureNotBlocked(sender.getId(), recipient.getId());
+        User lowUser = sender.getId() < recipient.getId() ? sender : recipient;
+        User highUser = lowUser == sender ? recipient : sender;
+        Conversation conversation = conversationRepository.findByUserLowIdAndUserHighId(lowUser.getId(), highUser.getId())
+                .orElseGet(() -> conversationRepository.save(Conversation.builder()
+                        .conversationType(Conversation.Type.DIRECT)
+                        .userLow(lowUser)
+                        .userHigh(highUser)
+                        .build()));
+        rememberParticipant(conversation, sender);
+        rememberParticipant(conversation, recipient);
+        LocalDateTime sentAt = LocalDateTime.now();
+        messageRepository.save(DirectMessage.builder()
+                .conversation(conversation)
+                .sender(sender)
+                .content(content.trim())
+                .story(story)
+                .createdAt(sentAt)
+                .build());
+        conversation.setLastMessageAt(sentAt);
+        conversationRepository.save(conversation);
+        try {
+            notificationService.createNotification(recipient, sender, Notification.Type.MESSAGE, null,
+                    sender.getFullName() + " đã gửi cho bạn một tin nhắn");
+        } catch (RuntimeException exception) {
+            log.warn("Không tạo được thông báo cho tin trả lời story: {}", exception.getMessage());
+        }
+    }
+
+    private void rememberParticipant(Conversation conversation, User user) {
+        participantRepository.findByConversationIdAndUserId(conversation.getId(), user.getId())
+                .ifPresentOrElse(existing -> existing.setHiddenAt(null), () -> participantRepository.save(
+                        ConversationParticipant.builder()
+                                .conversation(conversation)
+                                .user(user)
+                                .joinedAt(LocalDateTime.now())
+                                .build()));
     }
 
     @Transactional
@@ -325,17 +386,17 @@ public class DirectMessageService {
         Conversation conversation = conversationRepository.findById(conversationId)
                 .orElseThrow(() -> new AppException(HttpStatus.NOT_FOUND, "Cuộc trò chuyện không tồn tại"));
         List<User> recipients = otherUsers(conversation, sender.getId());
-        DirectMessage message = messageRepository.save(DirectMessage.builder()
+        DirectMessage message = messageRepository.saveAndFlush(DirectMessage.builder()
                 .conversation(conversation).sender(sender).content(content)
                 .mediaUrl(mediaUrl).mediaType(mediaType).replyToMessage(replyTo).build());
         LocalDateTime sentAt = message.getCreatedAt() == null ? LocalDateTime.now() : message.getCreatedAt();
+        DirectMessageResponse response = toMessageResponse(message, sender.getId());
         messageRepository.updateLastMessageAt(conversationId, sentAt);
         boolean group = conversation.getConversationType() == Conversation.Type.GROUP;
         String notice = group
                 ? sender.getFullName() + " đã gửi tin nhắn trong nhóm " + conversation.getTitle()
                 : sender.getFullName() + " đã gửi cho bạn một tin nhắn";
         participantRepository.unhideForAllParticipants(conversationId);
-        DirectMessageResponse response = toMessageResponse(message, sender.getId());
         for (User recipient : recipients) {
             notificationService.createNotification(recipient, sender, Notification.Type.MESSAGE, null, notice);
             eventPublisher.publishEvent(new DirectMessageSent(conversationId, recipient.getId(), response));
@@ -371,6 +432,9 @@ public class DirectMessageService {
             return participantRepository.findByConversationIdAndUserIdNot(conversation.getId(), userId).stream()
                     .map(ConversationParticipant::getUser)
                     .toList();
+        }
+        if (conversation.getUserLow() == null || conversation.getUserHigh() == null) {
+            throw new AppException(HttpStatus.INTERNAL_SERVER_ERROR, "Cuộc trò chuyện trực tiếp thiếu người tham gia");
         }
         User other = conversation.getUserLow().getId().equals(userId)
                 ? conversation.getUserHigh() : conversation.getUserLow();
@@ -456,10 +520,25 @@ public class DirectMessageService {
                         .mediaUrl(replyTo.getMediaUrl())
                         .mediaType(replyTo.getMediaType())
                         .build())
+                .story(storyPreview(message.getStory()))
                 .reactionCounts(reactionCounts)
                 .currentUserReaction(currentUserReaction)
                 .readAt(readAt)
                 .createdAt(message.getCreatedAt()).build();
+    }
+
+    private MessageStoryPreviewResponse storyPreview(Story story) {
+        if (story == null) {
+            return null;
+        }
+        return MessageStoryPreviewResponse.builder()
+                .id(story.getId())
+                .authorName(story.getAuthor() == null ? null : story.getAuthor().getFullName())
+                .content(story.getContent())
+                .mediaUrl(story.getMediaUrl())
+                .mediaType(story.getMediaType() == null ? null : story.getMediaType().name())
+                .expiresAt(story.getExpiresAt())
+                .build();
     }
 
     private DirectMessage findReplyTarget(Long conversationId, Long messageId) {

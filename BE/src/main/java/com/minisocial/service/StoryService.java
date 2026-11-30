@@ -1,6 +1,8 @@
 package com.minisocial.service;
 
 import com.minisocial.dto.request.CreateStoryRequest;
+import com.minisocial.dto.request.ReplyStoryRequest;
+import com.minisocial.dto.response.StoryReactionViewerResponse;
 import com.minisocial.dto.response.StoryResponse;
 import com.minisocial.dto.response.UserSummaryResponse;
 import com.minisocial.entity.Friendship;
@@ -48,6 +50,7 @@ public class StoryService {
     private final UserBlockRepository userBlockRepository;
     private final SecurityUtils securityUtils;
     private final FileStorageService fileStorageService;
+    private final DirectMessageService directMessageService;
 
     @Transactional
     public StoryResponse createStory(CreateStoryRequest request) {
@@ -169,6 +172,32 @@ public class StoryService {
         }
         return storyViewRepository.findViewers(storyId, pageable)
                 .map(StoryService::toUserSummary);
+    }
+
+    @Transactional(readOnly = true)
+    public List<StoryReactionViewerResponse> getReactionViewers(Long storyId) {
+        Long currentUserId = securityUtils.getCurrentUserId();
+        Story story = storyRepository.findByIdAndIsDeletedFalse(storyId)
+                .orElseThrow(() -> new AppException(HttpStatus.NOT_FOUND, "Story không tồn tại"));
+        if (!story.getAuthor().getId().equals(currentUserId)) {
+            throw new AppException(HttpStatus.FORBIDDEN, "Chỉ chủ Story mới xem được danh sách cảm xúc");
+        }
+        return storyReactionRepository.findActiveByStoryId(storyId).stream()
+                .map(reaction -> StoryReactionViewerResponse.builder()
+                        .user(toUserSummary(reaction.getUser()))
+                        .reactionType(reaction.getReactionType().name())
+                        .build())
+                .toList();
+    }
+
+    @Transactional
+    public void replyToStory(Long storyId, ReplyStoryRequest request) {
+        User currentUser = securityUtils.getCurrentUser();
+        Story story = visibleStory(storyId, currentUser.getId());
+        if (story.getAuthor().getId().equals(currentUser.getId())) {
+            throw new AppException(HttpStatus.BAD_REQUEST, "Không thể trả lời tin của chính mình");
+        }
+        directMessageService.sendStoryReply(story.getAuthor().getId(), request.getContent().trim(), story);
     }
 
     @Transactional

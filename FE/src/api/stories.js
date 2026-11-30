@@ -13,3 +13,5 @@ export const deleteStory = (storyId) => apiDelete(`/stories/${storyId}`);
 export const setStoryReaction = (storyId, reactionType) =>
   apiPut(`/stories/${storyId}/reaction`, { reactionType });
 export const removeStoryReaction = (storyId) => apiDelete(`/stories/${storyId}/reaction`);
+export const getStoryReactions = (storyId) => apiGet(`/stories/${storyId}/reactions`);
+export const replyToStory = (storyId, content) => apiPost(`/stories/${storyId}/replies`, { content });

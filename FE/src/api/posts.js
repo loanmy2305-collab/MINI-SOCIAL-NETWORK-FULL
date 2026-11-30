@@ -8,6 +8,8 @@ export const createPost = (payload) => apiPost("/posts", payload);
 export const createPostWithMedia = ({ content, feeling, visibility, files }) =>
   apiPost("/posts/media", toFormData({ content, feeling, visibility, files }));
 export const updatePost = (postId, payload) => apiPut(`/posts/${postId}`, payload);
+export const updatePostMedia = ({ postId, content, feeling, visibility, removeMediaIds, files }) =>
+  apiPost(`/posts/${postId}/media`, toFormData({ content, feeling, visibility, removeMediaIds, files }));
 export const deletePost = (postId) => apiDelete(`/posts/${postId}`);
 export const setReaction = (postId, reactionType) => apiPut(`/posts/${postId}/reaction`, { reactionType });
 export const removeReaction = (postId) => apiDelete(`/posts/${postId}/reaction`);

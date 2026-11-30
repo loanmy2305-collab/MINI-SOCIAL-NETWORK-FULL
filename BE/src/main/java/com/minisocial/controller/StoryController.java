@@ -1,8 +1,10 @@
 package com.minisocial.controller;
 
 import com.minisocial.dto.request.CreateStoryRequest;
+import com.minisocial.dto.request.ReplyStoryRequest;
 import com.minisocial.dto.request.SetStoryReactionRequest;
 import com.minisocial.dto.response.ApiResponse;
+import com.minisocial.dto.response.StoryReactionViewerResponse;
 import com.minisocial.dto.response.StoryResponse;
 import com.minisocial.dto.response.UserSummaryResponse;
 import com.minisocial.service.StoryService;
@@ -26,6 +28,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
 import java.util.Map;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -69,6 +72,18 @@ public class StoryController {
             @PathVariable Long storyId,
             @PageableDefault(size = 20) Pageable pageable) {
         return ApiResponse.success(storyService.getStoryViewers(storyId, pageable));
+    }
+
+    @GetMapping("/{storyId}/reactions")
+    public ApiResponse<List<StoryReactionViewerResponse>> getReactionViewers(@PathVariable Long storyId) {
+        return ApiResponse.success(storyService.getReactionViewers(storyId));
+    }
+
+    @PostMapping("/{storyId}/replies")
+    public ApiResponse<Void> replyToStory(@PathVariable Long storyId,
+                                          @Valid @RequestBody ReplyStoryRequest request) {
+        storyService.replyToStory(storyId, request);
+        return ApiResponse.success("Đã gửi câu trả lời vào tin nhắn");
     }
 
     @PutMapping("/{storyId}/reaction")

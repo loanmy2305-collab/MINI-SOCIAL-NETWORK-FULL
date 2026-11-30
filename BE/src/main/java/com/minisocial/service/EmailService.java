@@ -3,6 +3,8 @@ package com.minisocial.service;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import com.minisocial.exception.AppException;
+import org.springframework.http.HttpStatus;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.scheduling.annotation.Async;
@@ -66,6 +68,43 @@ public class EmailService {
                 </div>
                 """.formatted(safeName, resetUrl);
         sendHtmlEmail(event.email(), "Đặt lại mật khẩu MiniSocial", html);
+    }
+
+    public boolean trySendTemporaryPassword(String email, String fullName, String temporaryPassword) {
+        try {
+            sendTemporaryPasswordNow(email, fullName, temporaryPassword);
+            return true;
+        } catch (RuntimeException exception) {
+            log.error("Temporary password email was not sent: {}", exception.getMessage());
+            return false;
+        }
+    }
+
+    public void sendTemporaryPasswordNow(String email, String fullName, String temporaryPassword) {
+        String safeName = HtmlUtils.htmlEscape(fullName == null ? "" : fullName);
+        String safePassword = HtmlUtils.htmlEscape(temporaryPassword);
+        String html = """
+                <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+                  <h2 style="color: #4f46e5;">Mật khẩu tạm thời MiniSocial</h2>
+                  <p>Xin chào <strong>%s</strong>,</p>
+                  <p>Quản trị viên đã đặt lại mật khẩu của bạn. Dùng mật khẩu tạm thời bên dưới để đăng nhập:</p>
+                  <p style="font-size: 22px; font-weight: bold; letter-spacing: 1px; color: #111827;">%s</p>
+                  <p>Đây là lần đăng nhập đầu tiên sau khi đặt lại. Hệ thống sẽ yêu cầu bạn đổi mật khẩu ngay sau khi vào tài khoản.</p>
+                  <p style="color: #6b7280; font-size: 14px;">Nếu bạn không yêu cầu điều này, hãy liên hệ quản trị viên.</p>
+                </div>
+                """.formatted(safeName, safePassword);
+        try {
+            MimeMessage message = mailSender.createMimeMessage();
+            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
+            helper.setFrom(mailFrom);
+            helper.setTo(email);
+            helper.setSubject("Mật khẩu tạm thời MiniSocial");
+            helper.setText(html, true);
+            mailSender.send(message);
+        } catch (Exception exception) {
+            log.error("Temporary password email delivery failed: {}", exception.getMessage());
+            throw new AppException(HttpStatus.BAD_GATEWAY, "Không gửi được email mật khẩu tạm thời. Mật khẩu chưa được đổi.");
+        }
     }
 
     private void sendHtmlEmail(String to, String subject, String html) {

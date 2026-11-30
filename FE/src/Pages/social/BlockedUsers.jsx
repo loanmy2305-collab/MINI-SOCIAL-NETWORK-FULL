@@ -334,7 +334,7 @@ const handleUnblockAll = async () => {
                   </strong>
 
                   <span>
-                    @{user.username || "unknown"}
+                    @{user.username || user.email || "chưa có username"}
                   </span>
 
                   <small className="blocked-status-label">

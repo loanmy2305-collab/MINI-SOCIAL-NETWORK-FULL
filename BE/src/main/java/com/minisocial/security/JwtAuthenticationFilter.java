@@ -62,7 +62,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             log.debug("Access token subject no longer maps to an account");
         }
 
-        filterChain.doFilter(request, response);
+        try {
+            filterChain.doFilter(request, response);
+        } finally {
+            LoginContext.clear();
+        }
     }
 
     private String getJwtFromRequest(HttpServletRequest request) {

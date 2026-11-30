@@ -3,6 +3,7 @@ package com.minisocial.controller;
 import com.minisocial.dto.request.AdminUserActionRequest;
 import com.minisocial.dto.response.AdminAuditLogResponse;
 import com.minisocial.dto.response.AdminDashboardResponse;
+import com.minisocial.dto.response.AdminPasswordResetResponse;
 import com.minisocial.dto.response.AdminUserResponse;
 import com.minisocial.dto.response.ApiResponse;
 import com.minisocial.entity.User;
@@ -60,6 +61,21 @@ public class AdminUserController {
             @PathVariable Long userId,
             @Valid @RequestBody AdminUserActionRequest request) {
         return ApiResponse.success("Đã mở khóa tài khoản", adminUserService.activate(userId, request));
+    }
+
+    @PostMapping("/users/{userId}/reset-password")
+    public ApiResponse<AdminPasswordResetResponse> resetPassword(
+            @PathVariable Long userId,
+            @Valid @RequestBody AdminUserActionRequest request) {
+        return ApiResponse.success("Đã đặt mật khẩu tạm thời", adminUserService.resetPassword(userId, request));
+    }
+
+    @PostMapping("/users/{userId}/delete")
+    public ApiResponse<Void> deleteUser(
+            @PathVariable Long userId,
+            @Valid @RequestBody AdminUserActionRequest request) {
+        adminUserService.deleteUser(userId, request);
+        return ApiResponse.success("Đã xóa tài khoản");
     }
 
     @PostMapping("/users/{userId}/warnings")

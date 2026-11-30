@@ -67,6 +67,13 @@ public class User {
     @Builder.Default
     private Boolean isActive = true;
 
+    @Column(name = "suspension_reason", length = 450)
+    private String suspensionReason;
+
+    @Column(name = "must_change_password", nullable = false)
+    @Builder.Default
+    private Boolean mustChangePassword = false;
+
     @Column(name = "is_private", nullable = false)
     @Builder.Default
     private Boolean isPrivate = false;

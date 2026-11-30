@@ -1,0 +1,105 @@
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-minisocial_db}
+      MYSQL_USER: ${DB_USERNAME:?Set DB_USERNAME in .env.production}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env.production}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env.production}
+    volumes:
+      - minisocial-production-mysql-data:/var/lib/mysql
+    networks:
+      - minisocial-database
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  backend:
+    build:
+      context: ./BE
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_PORT: "8080"
+      DB_URL: "jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-minisocial_db}?sslMode=DISABLED&serverTimezone=Asia/Ho_Chi_Minh"
+      DB_USERNAME: ${DB_USERNAME:?Set DB_USERNAME in .env.production}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env.production}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env.production}
+      FRONTEND_URL: ${PUBLIC_APP_URL:?Set PUBLIC_APP_URL in .env.production}
+      CORS_ALLOWED_ORIGINS: ${PUBLIC_APP_URL:?Set PUBLIC_APP_URL in .env.production}
+      AUTH_REFRESH_COOKIE_SECURE: "true"
+      AUTH_REFRESH_COOKIE_SAME_SITE: Lax
+      AUTH_REFRESH_COOKIE_NAME: MINISOCIAL_REFRESH
+      AUTH_REFRESH_COOKIE_PATH: /api/auth
+      SMTP_HOST: ${SMTP_HOST:-smtp.resend.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-resend}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:?Set SMTP_PASSWORD in .env.production}
+      MAIL_FROM: ${MAIL_FROM:?Set MAIL_FROM in .env.production}
+      CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:?Set CLOUDINARY_CLOUD_NAME in .env.production}
+      CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:?Set CLOUDINARY_API_KEY in .env.production}
+      CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:?Set CLOUDINARY_API_SECRET in .env.production}
+    expose:
+      - "8080"
+    networks:
+      - minisocial-edge
+      - minisocial-database
+
+  frontend:
+    build:
+      context: ./FE
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: /api
+        VITE_DEMO_AUTH_ENABLED: "false"
+        VITE_OAUTH_ENABLED: "false"
+    restart: unless-stopped
+    expose:
+      - "80"
+    networks:
+      - minisocial-edge
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - backend
+      - frontend
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?Set APP_DOMAIN in .env.production}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - minisocial-production-caddy-data:/data
+      - minisocial-production-caddy-config:/config
+    networks:
+      - minisocial-edge
+
+networks:
+  minisocial-edge:
+    driver: bridge
+  minisocial-database:
+    driver: bridge
+    internal: true
+
+volumes:
+  minisocial-production-mysql-data:
+  minisocial-production-caddy-data:
+  minisocial-production-caddy-config:

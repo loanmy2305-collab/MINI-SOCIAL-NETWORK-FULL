@@ -21,6 +21,12 @@ export const activateUser = (userId, reason) =>
 export const warnUser = (userId, reason) =>
   apiPost(`/admin/users/${userId}/warnings`, { reason });
 
+export const resetUserPassword = (userId, reason) =>
+  apiPost(`/admin/users/${userId}/reset-password`, { reason });
+
+export const deleteAdminUser = (userId, reason) =>
+  apiPost(`/admin/users/${userId}/delete`, { reason });
+
 export const getAdminAuditLogs = ({ action, page = 0, size = 20 } = {}) =>
   apiGet("/admin/audit-logs", {
     params: {

@@ -31,6 +31,11 @@ public interface StoryReactionRepository extends JpaRepository<StoryReaction, Lo
 
     long deleteByStoryIdAndUserId(Long storyId, Long userId);
 
+    @Query("SELECT reaction FROM StoryReaction reaction JOIN FETCH reaction.user user "
+            + "WHERE reaction.story.id = :storyId AND user.isActive = true AND user.isEmailVerified = true "
+            + "ORDER BY reaction.createdAt DESC")
+    List<StoryReaction> findActiveByStoryId(@Param("storyId") Long storyId);
+
     @Query("SELECT reaction.story.id AS storyId, reaction.reactionType AS reactionType, COUNT(reaction.id) AS reactionCount " +
             "FROM StoryReaction reaction WHERE reaction.story.id IN :storyIds " +
             "GROUP BY reaction.story.id, reaction.reactionType")
